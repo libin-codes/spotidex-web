@@ -30,7 +30,7 @@ export function PlaylistResultItem({
           <img src={playlist.cover_url} alt="Cover Art" />
         </ItemMedia>
         <ItemContent className="min-w-0 gap-0 pt-0 z-10 text-left">
-          <ItemTitle className="line-clamp-1">{playlist.name}</ItemTitle>
+          <ItemTitle className="block truncate w-full">{playlist.name}</ItemTitle>
           <ItemDescription className="line-clamp-none flex flex-nowrap items-center gap-1.5 min-w-0">
             {playlist.creator && (
               <>

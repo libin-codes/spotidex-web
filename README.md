@@ -32,6 +32,7 @@ Spotidex is a modern web application for searching, previewing, and downloading 
 ### Backend
 - **Framework**: [FastAPI](https://fastapi.tiangolo.com/) + [Uvicorn](https://www.uvicorn.org/)
 - **Package Manager**: [uv](https://docs.astral.sh/uv/) (Python 3.14+)
+- **Testing**: [pytest](https://docs.pytest.org/) + [pytest-asyncio](https://pytest-asyncio.readthedocs.io/)
 - **Spotify Metadata**: [Spotipy](https://spotipy.readthedocs.io/)
 - **Audio Retrieval**: [yt-dlp](https://github.com/yt-dlp/yt-dlp) & [ytmusicapi](https://ytmusicapi.readthedocs.io/)
 - **Audio Tagging**: [Mutagen](https://mutagen.readthedocs.io/)
@@ -49,6 +50,7 @@ spotidex-web/
 │   │   ├── models/          # Pydantic data models (spotify, download)
 │   │   ├── services/        # Business logic (SpotifyService, DownloadManager, JobStore)
 │   │   └── main.py          # FastAPI application entrypoint
+│   ├── tests/               # Automated test suite (Spotify, downloader, API)
 │   ├── .env                 # Spotify API credentials (gitignored)
 │   ├── pyproject.toml       # Backend dependencies and configuration
 │   └── uv.lock
@@ -227,6 +229,9 @@ npm run preview
 ```bash
 # Run server with hot reload
 uv run uvicorn app.main:app --reload
+
+# Run test suite
+uv run pytest -v -s
 
 # Add a new dependency
 uv add <package_name>

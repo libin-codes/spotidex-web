@@ -25,6 +25,12 @@ spotidex/
 cd backend && uv run uvicorn app.main:app --reload
 ```
 
+### Test
+
+```bash
+cd backend && uv run pytest -v -s
+```
+
 App serves at `http://127.0.0.1:8000`, docs at `/docs`.
 
 Package manager is `uv`. Use `uv sync`, `uv add`, `uv run` — not pip.
