@@ -19,8 +19,9 @@ from app.services.cleanup import CleanupManager
 from app.services.download_manager import DownloadManager
 from app.services.downloader import TrackDownloader
 from app.services.event_broker import EventBroker, InMemoryEventBroker
-from app.services.health import ReadinessProbes
+from app.services.health import DiskUsageProbe, ReadinessProbes
 from app.services.job_store import InMemoryJobRepository, JobRepository
+from app.services.rate_limiter import InMemorySlidingWindowRateLimiter, RateLimiter
 from app.services.source_matcher import SourceMatcher
 from app.services.spotify import SpotifyService
 
@@ -31,6 +32,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     readiness_probes: ReadinessProbes | None = None,
+    disk_probe: DiskUsageProbe | None = None,
     spotify_service: SpotifyService | None = None,
     spotify_transport: httpx.AsyncBaseTransport | None = None,
     cover_art_transport: httpx.AsyncBaseTransport | None = None,
@@ -41,6 +43,7 @@ def create_app(
     job_repository: JobRepository | None = None,
     event_broker: EventBroker | None = None,
     download_manager: DownloadManager | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     """Construct the Spotidex FastAPI application with zero import-time IO or singletons."""
 
@@ -48,9 +51,10 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved_settings = settings if settings is not None else Settings()
         app.state.settings = resolved_settings
-        app.state.readiness_probes = (
+        resolved_readiness_probes = (
             readiness_probes if readiness_probes is not None else ReadinessProbes()
         )
+        app.state.readiness_probes = resolved_readiness_probes
 
         configure_logging(resolved_settings)
 
@@ -97,6 +101,18 @@ def create_app(
             )
         )
         resolved_event_broker = event_broker if event_broker is not None else InMemoryEventBroker()
+        resolved_disk_probe = DiskUsageProbe(
+            temp_used_bytes=(
+                disk_probe.temp_used_bytes
+                if disk_probe is not None and disk_probe.temp_used_bytes is not None
+                else cleanup_manager.total_temp_bytes
+            ),
+            disk_free_bytes=(
+                disk_probe.disk_free_bytes
+                if disk_probe is not None and disk_probe.disk_free_bytes is not None
+                else resolved_readiness_probes.disk_free_bytes
+            ),
+        )
         resolved_download_manager = (
             download_manager
             if download_manager is not None
@@ -110,6 +126,7 @@ def create_app(
                 cache_store=resolved_cache_store,
                 settings=resolved_settings,
                 cover_art_transport=cover_art_transport,
+                disk_probe=resolved_disk_probe,
                 clock=clock,
             )
         )
@@ -140,6 +157,15 @@ def create_app(
 
         resolved_download_manager.start()
 
+        resolved_rate_limiter: RateLimiter = (
+            rate_limiter
+            if rate_limiter is not None
+            else InMemorySlidingWindowRateLimiter(
+                max_entries=resolved_settings.rate_limit_max_entries,
+                clock=clock if clock is not None else time.monotonic,
+            )
+        )
+
         app.state.cache_store = resolved_cache_store
         app.state.cleanup_manager = resolved_download_manager.cleanup_manager
         app.state.job_repository = resolved_download_manager.job_repository
@@ -147,6 +173,7 @@ def create_app(
         app.state.source_matcher = resolved_download_manager.source_matcher
         app.state.download_manager = resolved_download_manager
         app.state.spotify_service = resolved_spotify
+        app.state.rate_limiter = resolved_rate_limiter
         logger.info("Spotidex backend started (env=%s)", resolved_settings.app_env)
 
         try:
@@ -165,6 +192,7 @@ def create_app(
             app.state.event_broker = None
             app.state.job_repository = None
             app.state.cleanup_manager = None
+            app.state.rate_limiter = None
 
     application = FastAPI(
         title="Spotidex API",

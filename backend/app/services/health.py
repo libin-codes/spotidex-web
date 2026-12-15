@@ -12,7 +12,8 @@ def _default_ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None
 
 
-def _default_disk_free_bytes(path: Path) -> int:
+def default_disk_free_bytes(path: Path) -> int:
+    path.mkdir(parents=True, exist_ok=True)
     return shutil.disk_usage(path).free
 
 
@@ -21,7 +22,15 @@ class ReadinessProbes:
     """Injectable external-boundary probes for readiness checks."""
 
     ffmpeg_available: Callable[[], bool] = _default_ffmpeg_available
-    disk_free_bytes: Callable[[Path], int] = _default_disk_free_bytes
+    disk_free_bytes: Callable[[Path], int] = default_disk_free_bytes
+
+
+@dataclass(frozen=True, slots=True)
+class DiskUsageProbe:
+    """Injectable probe seam for temp-disk budget and free-space circuit breaker."""
+
+    temp_used_bytes: Callable[[], int] | None = None
+    disk_free_bytes: Callable[[Path], int] | None = None
 
 
 @dataclass(frozen=True, slots=True)

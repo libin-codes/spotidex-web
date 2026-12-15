@@ -771,7 +771,7 @@ async def test_download_endpoints_reuse_sqlite_metadata_cache_without_repeat_spo
         return httpx.Response(404)
 
     app = create_app(
-        settings=_settings(tmp_path),
+        settings=_settings(tmp_path, max_active_jobs_per_ip=5),
         spotify_transport=httpx.MockTransport(handler),
     )
     async with (

@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from app.security import normalize_origin
+
 _ALLOWED_CBR_BITRATES = frozenset({"96", "128", "160", "192", "256", "320"})
 _VBR_BITRATE_RE = re.compile(r"^[vV]([0-9])$")
 _ALLOWED_PROXY_SCHEMES = frozenset({"http", "https", "socks4", "socks5", "socks5h"})
@@ -83,6 +85,10 @@ class Settings(BaseSettings):
     rate_limit_search_per_window: int = Field(default=30, ge=1, le=10000)
     rate_limit_metadata_per_window: int = Field(default=60, ge=1, le=10000)
     rate_limit_download_per_window: int = Field(default=10, ge=1, le=1000)
+    rate_limit_search_window_seconds: int | None = Field(default=None, ge=1, le=3600)
+    rate_limit_metadata_window_seconds: int | None = Field(default=None, ge=1, le=3600)
+    rate_limit_download_window_seconds: int | None = Field(default=None, ge=1, le=3600)
+    rate_limit_max_entries: int = Field(default=10000, ge=100, le=500000)
 
     # Optional yt-dlp anti-bot hooks
     ytdlp_proxy: str | None = None
@@ -106,6 +112,9 @@ class Settings(BaseSettings):
 
     @field_validator(
         "temp_dir",
+        "rate_limit_search_window_seconds",
+        "rate_limit_metadata_window_seconds",
+        "rate_limit_download_window_seconds",
         "ytdlp_proxy",
         "ytdlp_cookies_file",
         "ytdlp_po_token",
@@ -176,11 +185,13 @@ class Settings(BaseSettings):
             origin = item.strip().rstrip("/")
             if not origin:
                 continue
-            if origin != "*":
-                parsed_origin = urlparse(origin)
-                if parsed_origin.scheme not in ("http", "https") or not parsed_origin.netloc:
-                    raise ValueError(f"Invalid CORS origin: {origin!r}")
-            normalized.append(origin)
+            if origin == "*":
+                normalized.append("*")
+                continue
+            canonical = normalize_origin(origin)
+            if canonical is None:
+                raise ValueError(f"Invalid CORS origin: {origin!r}")
+            normalized.append(canonical)
         return normalized
 
     @model_validator(mode="after")
@@ -208,3 +219,28 @@ class Settings(BaseSettings):
         if self.log_format == "auto":
             return "json" if self.app_env == "production" else "text"
         return self.log_format
+
+    def rate_limit_budget_for(
+        self,
+        bucket: Literal["search", "metadata", "download"],
+    ) -> tuple[int, float]:
+        if bucket == "search":
+            window = (
+                self.rate_limit_search_window_seconds
+                if self.rate_limit_search_window_seconds is not None
+                else self.rate_limit_window_seconds
+            )
+            return self.rate_limit_search_per_window, float(window)
+        if bucket == "metadata":
+            window = (
+                self.rate_limit_metadata_window_seconds
+                if self.rate_limit_metadata_window_seconds is not None
+                else self.rate_limit_window_seconds
+            )
+            return self.rate_limit_metadata_per_window, float(window)
+        window = (
+            self.rate_limit_download_window_seconds
+            if self.rate_limit_download_window_seconds is not None
+            else self.rate_limit_window_seconds
+        )
+        return self.rate_limit_download_per_window, float(window)
