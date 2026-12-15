@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta
+      name="theme-color"
+      content="#ebf1f3"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#070b0a"
+      media="(prefers-color-scheme: dark)"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>Offline — Spotidex</title>
+    <style>
+      :root {
+        --bg: #ebf1f3;
+        --fg: #0b1310;
+        --muted: #3f5248;
+        --surface: rgba(255, 255, 255, 0.76);
+        --surface-shadow:
+          inset 0 1.25px 0 rgba(255, 255, 255, 0.92),
+          inset 0 -1px 0 rgba(12, 32, 22, 0.05),
+          0 0 0 1px rgba(255, 255, 255, 0.65),
+          0 18px 40px -16px rgba(10, 26, 19, 0.14),
+          0 2px 8px -2px rgba(10, 26, 19, 0.06);
+        --mesh:
+          radial-gradient(62% 48% at 14% 10%, rgba(21, 158, 76, 0.16), transparent 70%),
+          radial-gradient(56% 46% at 88% 14%, rgba(56, 189, 248, 0.14), transparent 68%),
+          radial-gradient(58% 36% at 50% 84%, rgba(16, 185, 129, 0.13), transparent 72%);
+        --btn-bg: linear-gradient(180deg, #137a3a 0%, #0d612d 100%);
+        --btn-fg: #ffffff;
+        --btn-shadow:
+          inset 0 1.25px 0 rgba(255, 255, 255, 0.36),
+          inset 0 -1px 0 rgba(4, 34, 15, 0.28),
+          0 8px 20px -6px rgba(13, 97, 45, 0.42);
+        --pill-bg: rgba(18, 122, 59, 0.11);
+        --pill-fg: #0b5d2b;
+        --ring: #127a3b;
+        --mark-start: #1ea050;
+        --mark-end: #0f6d34;
+        --mark-arrow: #9ef8be;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #070b0a;
+          --fg: #f2f8f4;
+          --muted: #a3b7ac;
+          --surface: rgba(22, 30, 26, 0.72);
+          --surface-shadow:
+            inset 0 1px 0 rgba(255, 255, 255, 0.16),
+            inset 0 -1px 0 rgba(0, 0, 0, 0.32),
+            0 0 0 0.75px rgba(255, 255, 255, 0.1),
+            0 20px 44px -16px rgba(0, 0, 0, 0.65);
+          --mesh:
+            radial-gradient(60% 48% at 16% 10%, rgba(30, 215, 96, 0.17), transparent 70%),
+            radial-gradient(54% 46% at 86% 14%, rgba(14, 165, 233, 0.12), transparent 68%),
+            radial-gradient(58% 36% at 50% 84%, rgba(16, 185, 129, 0.14), transparent 72%);
+          --btn-bg: linear-gradient(180deg, #2be46d 0%, #1ac756 100%);
+          --btn-fg: #05160b;
+          --btn-shadow:
+            inset 0 1.25px 0 rgba(255, 255, 255, 0.56),
+            inset 0 -1px 0 rgba(4, 34, 15, 0.26),
+            0 10px 24px -8px rgba(30, 215, 96, 0.45);
+          --pill-bg: rgba(30, 215, 96, 0.16);
+          --pill-fg: #6cf09c;
+          --ring: #1ed760;
+          --mark-start: #1b4d2e;
+          --mark-end: #0c2616;
+          --mark-arrow: #22e568;
+        }
+      }
+
+      @media (prefers-reduced-transparency: reduce) {
+        :root {
+          --surface: #ffffff;
+        }
+        @media (prefers-color-scheme: dark) {
+          :root {
+            --surface: #161d19;
+          }
+        }
+        .card {
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+          system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        background-color: var(--bg);
+        background-image: var(--mesh);
+        background-repeat: no-repeat;
+        background-size: cover;
+        color: var(--fg);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 100dvh;
+        overscroll-behavior: none;
+        padding:
+          max(1.5rem, env(safe-area-inset-top, 0px))
+          max(1.25rem, env(safe-area-inset-right, 0px))
+          max(1.5rem, env(safe-area-inset-bottom, 0px))
+          max(1.25rem, env(safe-area-inset-left, 0px));
+      }
+
+      .card {
+        width: 100%;
+        max-width: 400px;
+        border-radius: 1.75rem;
+        padding: 2rem 1.75rem 1.75rem;
+        background-color: var(--surface);
+        backdrop-filter: blur(26px) saturate(185%);
+        -webkit-backdrop-filter: blur(26px) saturate(185%);
+        box-shadow: var(--surface-shadow);
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.625rem;
+        margin-bottom: 1.5rem;
+      }
+
+      .brand-mark {
+        width: 44px;
+        height: 44px;
+        flex-shrink: 0;
+        filter: drop-shadow(0 8px 18px rgba(13, 97, 45, 0.24));
+      }
+
+      .brand-name {
+        font-size: 1.125rem;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.35rem 0.75rem;
+        border-radius: 9999px;
+        background-color: var(--pill-bg);
+        color: var(--pill-fg);
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        margin-bottom: 0.875rem;
+      }
+
+      h1 {
+        margin: 0 0 0.625rem;
+        font-size: 1.5rem;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1.2;
+      }
+
+      p {
+        margin: 0 0 1.75rem;
+        color: var(--muted);
+        font-size: 0.95rem;
+        line-height: 1.55;
+        max-width: 32ch;
+      }
+
+      .retry-btn {
+        appearance: none;
+        border: 0;
+        cursor: pointer;
+        width: 100%;
+        min-height: 48px;
+        padding: 0.75rem 1.25rem;
+        border-radius: 9999px;
+        background: var(--btn-bg);
+        color: var(--btn-fg);
+        box-shadow: var(--btn-shadow);
+        font: inherit;
+        font-size: 0.95rem;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        touch-action: manipulation;
+        transition: transform 180ms cubic-bezier(0.32, 0.72, 0, 1), filter 160ms ease;
+      }
+
+      .retry-btn:hover {
+        filter: brightness(1.04);
+      }
+
+      .retry-btn:active {
+        transform: scale(0.975);
+      }
+
+      .retry-btn:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 3px;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .retry-btn {
+          transition: none;
+        }
+        .retry-btn:active {
+          transform: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card" role="main">
+      <div class="brand">
+        <svg
+          class="brand-mark"
+          viewBox="0 0 64 64"
+          fill="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient
+              id="spotidex-bg"
+              x1="12"
+              y1="4"
+              x2="52"
+              y2="62"
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop
+                offset="0%"
+                stop-color="#1ea050"
+                style="stop-color: var(--mark-start)"
+              />
+              <stop
+                offset="100%"
+                stop-color="#0f6d34"
+                style="stop-color: var(--mark-end)"
+              />
+            </linearGradient>
+            <linearGradient
+              id="spotidex-sheen"
+              x1="32"
+              y1="0"
+              x2="32"
+              y2="34"
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop offset="0%" stop-color="#ffffff" stop-opacity="0.42" />
+              <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+          <rect width="64" height="64" rx="18" fill="url(#spotidex-bg)" />
+          <rect
+            x="1"
+            y="1"
+            width="62"
+            height="62"
+            rx="17"
+            fill="url(#spotidex-sheen)"
+            stroke="#ffffff"
+            stroke-opacity="0.32"
+            stroke-width="1.5"
+          />
+          <path
+            d="M18 22.5C26.5 19.2 37.5 19.2 46 22.5"
+            stroke="#ffffff"
+            stroke-width="4.2"
+            stroke-linecap="round"
+          />
+          <path
+            d="M22.5 31C28.8 28.8 35.2 28.8 41.5 31"
+            stroke="#ffffff"
+            stroke-opacity="0.88"
+            stroke-width="4.2"
+            stroke-linecap="round"
+          />
+          <path
+            d="M32 34.5V47.5M32 47.5L25.5 41M32 47.5L38.5 41"
+            stroke="#9ef8be"
+            style="stroke: var(--mark-arrow)"
+            stroke-width="4.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span class="brand-name">Spotidex</span>
+      </div>
+
+      <span class="status-pill" aria-hidden="true">No connection</span>
+      <h1>You’re offline</h1>
+      <p>
+        Spotidex requires an internet connection to look up Spotify Tracks,
+        Playlists, and Albums and run Download Jobs.
+      </p>
+
+      <button type="button" id="retry-btn" class="retry-btn">Retry</button>
+    </main>
+
+    <script>
+      (function () {
+        var btn = document.getElementById("retry-btn");
+        if (btn) {
+          btn.addEventListener("click", function () {
+            window.location.reload();
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -11,6 +11,7 @@ import { AppHeader } from "./components/AppHeader";
 import { EmptyOutline } from "./components/EmptyOutline";
 import { AmbientBackdrop } from "./components/AmbientBackdrop";
 import { LIQUID_SHEET_VARIANTS } from "./lib/motion";
+import { usePwaUpdate } from "./hooks/use-pwa-update";
 import type { SpotifyResource } from "./components/types";
 
 function getResourceKey(resource: SpotifyResource | null): string {
@@ -28,6 +29,8 @@ function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [ambientCoverUrl, setAmbientCoverUrl] = useState<string | null>(null);
+
+  usePwaUpdate({ isDownloading });
 
   const handlePaste = useCallback((res: SpotifyResource) => {
     setResource(res);
