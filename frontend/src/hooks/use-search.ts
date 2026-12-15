@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { search } from "@/api/client";
+import { useSpotidexTransport } from "@/contexts/transport-context";
 
 export function useSearch(query: string) {
+  const transport = useSpotidexTransport();
+
   return useQuery({
     queryKey: ["search", query],
-    queryFn: () => search(query),
+    queryFn: () => transport.searchSpotify(query),
     enabled: query.trim().length > 0,
     staleTime: 60_000,
   });

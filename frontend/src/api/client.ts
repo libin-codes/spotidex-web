@@ -103,17 +103,6 @@ export async function fetchTrack(trackId: string): Promise<TrackModel> {
   return res.json();
 }
 
-export async function searchTracks(query: string): Promise<TrackModel[]> {
-  const trimmedQuery = query.trim();
-  if (!trimmedQuery) return [];
-
-  const res = await fetch(
-    buildApiUrl(`/search/tracks?query=${encodeURIComponent(trimmedQuery)}`),
-  );
-  if (!res.ok) throw await parseApiError(res, "Failed to search tracks");
-  return res.json();
-}
-
 export async function search(query: string): Promise<SearchResults> {
   const trimmedQuery = query.trim();
   if (!trimmedQuery) return { tracks: [], playlists: [], albums: [] };

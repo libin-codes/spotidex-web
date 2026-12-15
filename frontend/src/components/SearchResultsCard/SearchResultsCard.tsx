@@ -1,14 +1,18 @@
-import { useEffect } from "react";
-import { AlertCircle, RotateCcw } from "lucide-react";
+import { useEffect, useMemo } from "react";
+import { ResourceErrorCard } from "@/components/ResourceErrorCard";
 import { Tabs } from "../ui/tabs";
 import type { SpotifyResource } from "../types";
 import { useSearch } from "@/hooks/use-search";
 import { useSwipeTabs } from "@/hooks/use-swipe-tabs";
+import {
+  SEARCH_TABS,
+  SEARCH_TAB_IDS,
+  type SearchTab,
+} from "./search-tabs";
+import { SearchResultPanel } from "./SearchResultPanel";
+import type { SearchResultEntry } from "./SearchResultRow";
 import { SearchResultsCardSkeleton } from "./SearchResultsCardSkeleton";
 import { SearchResultsHeader } from "./SearchResultsHeader";
-import { TracksPanel } from "./panels/TracksPanel";
-import { PlaylistsPanel } from "./panels/PlaylistsPanel";
-import { AlbumsPanel } from "./panels/AlbumsPanel";
 
 type SearchResultsCardProps = {
   query: string;
@@ -16,23 +20,16 @@ type SearchResultsCardProps = {
   onLoadingChange?: (isLoading: boolean) => void;
 };
 
-const TABS = ["tracks", "playlists", "albums"] as const;
-
 export default function SearchResultsCard({
   query,
   onSelect,
   onLoadingChange,
 }: SearchResultsCardProps) {
-  const {
-    data: results = { tracks: [], playlists: [], albums: [] },
-    isLoading,
-    isError,
-    refetch,
-  } = useSearch(query);
+  const { data: results, isLoading, isError, refetch } = useSearch(query);
 
   const { activeTab, handleTabChange, containerRef, containerProps } =
     useSwipeTabs({
-      tabs: TABS,
+      tabs: SEARCH_TAB_IDS,
       defaultTab: "tracks",
     });
 
@@ -40,42 +37,38 @@ export default function SearchResultsCard({
     onLoadingChange?.(isLoading);
   }, [isLoading, onLoadingChange]);
 
+  const panelEntries = useMemo<Record<SearchTab, SearchResultEntry[]>>(
+    () => ({
+      tracks: (results?.tracks ?? []).map((item) => ({ kind: "track", item })),
+      playlists: (results?.playlists ?? []).map((item) => ({
+        kind: "playlist",
+        item,
+      })),
+      albums: (results?.albums ?? []).map((item) => ({ kind: "album", item })),
+    }),
+    [results],
+  );
+
   if (isLoading) {
     return <SearchResultsCardSkeleton />;
   }
 
   if (isError) {
     return (
-      <div className="my-auto mx-auto w-full max-w-[420px]">
-        <div className="lg-surface flex flex-col items-center gap-3 p-6 text-center">
-          <span className="inline-flex size-12 items-center justify-center rounded-full bg-destructive-soft text-destructive">
-            <AlertCircle className="size-6" aria-hidden="true" />
-          </span>
-          <div>
-            <h2 className="text-[18px] font-bold tracking-[-0.02em] text-foreground">
-              Search couldn&apos;t finish
-            </h2>
-            <p className="mt-1 text-[14px] text-muted-foreground">
-              Spotify metadata didn&apos;t respond for &ldquo;{query}&rdquo;.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void refetch()}
-            className="lg-emerald-btn lg-press mt-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-full text-[14.5px] font-semibold cursor-pointer"
-          >
-            <RotateCcw className="size-4" aria-hidden="true" />
-            Try again
-          </button>
-        </div>
-      </div>
+      <ResourceErrorCard
+        title="Search couldn't finish"
+        description={`Spotify metadata didn't respond for \u201c${query}\u201d.`}
+        onRetry={() => void refetch()}
+      />
     );
   }
 
-  const tracksCount = results.tracks.length;
-  const playlistsCount = results.playlists.length;
-  const albumsCount = results.albums.length;
-  const totalCount = tracksCount + playlistsCount + albumsCount;
+  const counts: Record<SearchTab, number> = {
+    tracks: panelEntries.tracks.length,
+    playlists: panelEntries.playlists.length,
+    albums: panelEntries.albums.length,
+  };
+  const totalCount = counts.tracks + counts.playlists + counts.albums;
 
   return (
     <Tabs
@@ -87,9 +80,7 @@ export default function SearchResultsCard({
         query={query}
         activeTab={activeTab}
         totalCount={totalCount}
-        tracksCount={tracksCount}
-        playlistsCount={playlistsCount}
-        albumsCount={albumsCount}
+        counts={counts}
       />
 
       <div className="flex min-h-0 flex-1 flex-col">
@@ -107,21 +98,15 @@ export default function SearchResultsCard({
               WebkitOverflowScrolling: "touch",
             }}
           >
-            <TracksPanel
-              tracks={results.tracks}
-              onSelect={onSelect}
-              isActive={activeTab === "tracks"}
-            />
-            <PlaylistsPanel
-              playlists={results.playlists}
-              onSelect={onSelect}
-              isActive={activeTab === "playlists"}
-            />
-            <AlbumsPanel
-              albums={results.albums}
-              onSelect={onSelect}
-              isActive={activeTab === "albums"}
-            />
+            {SEARCH_TABS.map((tab) => (
+              <SearchResultPanel
+                key={tab.id}
+                tab={tab}
+                entries={panelEntries[tab.id]}
+                onSelect={onSelect}
+                isActive={activeTab === tab.id}
+              />
+            ))}
           </div>
         </section>
       </div>

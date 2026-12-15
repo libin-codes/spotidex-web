@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, Check, Clock, Minus } from "lucide-react";
 import TrackItem from "./TrackItem";
-import { dedupeTracksById } from "@/hooks/use-track-selection";
 import {
   IDLE_DOWNLOAD_SNAPSHOT,
   type DownloadSessionSnapshot,
@@ -31,23 +30,17 @@ function makeQueuedTrackProgress(track: TrackModel): TrackDownloadProgress {
 }
 
 type TrackItemListProps = {
-  tracks: TrackModel[];
+  tracks: readonly TrackModel[];
+  selectedIds: ReadonlySet<string>;
   onToggle: (id: string) => void;
-  selectedIds: Set<string>;
-  selectedCount: number;
-  totalTracks: number;
-  isAllSelected: boolean;
   onToggleAll: () => void;
   session?: DownloadSessionSnapshot;
 };
 
 export default function TrackItemList({
   tracks,
-  onToggle,
   selectedIds,
-  selectedCount,
-  totalTracks,
-  isAllSelected,
+  onToggle,
   onToggleAll,
   session = IDLE_DOWNLOAD_SNAPSHOT,
 }: TrackItemListProps) {
@@ -60,13 +53,24 @@ export default function TrackItemList({
     return map;
   }, [jobTracks]);
 
-  const uniqueTracks = useMemo(() => dedupeTracksById(tracks), [tracks]);
+  const totalTracks = tracks.length;
+
+  const selectedCount = useMemo(
+    () =>
+      tracks.reduce(
+        (count, track) => count + (selectedIds.has(track.spotify_id) ? 1 : 0),
+        0,
+      ),
+    [tracks, selectedIds],
+  );
+
+  const isAllSelected = totalTracks > 0 && selectedCount === totalTracks;
 
   const visibleTracks = useMemo(() => {
     return isJobActive
-      ? uniqueTracks.filter((track) => selectedIds.has(track.spotify_id))
-      : uniqueTracks;
-  }, [uniqueTracks, isJobActive, selectedIds]);
+      ? tracks.filter((track) => selectedIds.has(track.spotify_id))
+      : tracks;
+  }, [tracks, isJobActive, selectedIds]);
 
   const sortedTracks = useMemo(() => {
     return [...visibleTracks].sort((a, b) => {

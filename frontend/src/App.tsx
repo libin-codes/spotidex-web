@@ -3,8 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { ThemeProvider } from "./contexts/theme-provider";
 import { SearchBar } from "./components/SearchBar/SearchBar";
 import { TrackCard } from "./components/TrackCard/TrackCard";
-import { PlaylistCard } from "./components/PlaylistCard/PlaylistCard";
-import { AlbumCard } from "./components/AlbumCard/AlbumCard";
+import { CollectionCard } from "./components/CollectionCard/CollectionCard";
 import SearchResultsCard from "./components/SearchResultsCard/SearchResultsCard";
 import { Toaster } from "@/components/ui/sonner";
 import { AppHeader } from "./components/AppHeader";
@@ -171,18 +170,11 @@ function App() {
                         onClear={handleClear}
                       />
                     )}
-                    {resource?.type === "playlist" && (
-                      <PlaylistCard
-                        playlistId={resource.id}
-                        onLoadingChange={setIsLoading}
-                        onDownloadingChange={setIsDownloading}
-                        onCoverChange={setAmbientCoverUrl}
-                        onClear={handleClear}
-                      />
-                    )}
-                    {resource?.type === "album" && (
-                      <AlbumCard
-                        albumId={resource.id}
+                    {(resource?.type === "playlist" ||
+                      resource?.type === "album") && (
+                      <CollectionCard
+                        kind={resource.type}
+                        collectionId={resource.id}
                         onLoadingChange={setIsLoading}
                         onDownloadingChange={setIsDownloading}
                         onCoverChange={setAmbientCoverUrl}
