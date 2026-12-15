@@ -131,19 +131,24 @@ def _calculate_overall(job: DownloadJob) -> float:
         return 100.0
     if job.status == DownloadStatus.PACKAGING:
         return 97.0
-    if job.status == DownloadStatus.CANCELLED:
+    if job.status in (DownloadStatus.CANCELLED, DownloadStatus.FAILED):
         return job.overall_progress
     if job.total <= 0:
         return 0.0
 
-    completed_progress = sum(100.0 for t in job.tracks if t.status == TrackDownloadStatus.COMPLETED)
-    downloading_progress = sum(
-        t.percent for t in job.tracks if t.status == TrackDownloadStatus.DOWNLOADING
+    finished_progress = sum(
+        100.0
+        for t in job.tracks
+        if t.status in (TrackDownloadStatus.COMPLETED, TrackDownloadStatus.FAILED)
     )
-    raw = (completed_progress + downloading_progress) / job.total
-    if job.type == DownloadJobType.TRACK:
-        return min(99.0, raw)
-    return min(95.0, raw * 0.95)
+    downloading_progress = sum(
+        max(0.0, min(100.0, t.percent))
+        for t in job.tracks
+        if t.status == TrackDownloadStatus.DOWNLOADING
+    )
+    raw = (finished_progress + downloading_progress) / job.total
+    computed = min(99.0, raw) if job.type == DownloadJobType.TRACK else min(95.0, raw * 0.95)
+    return max(job.overall_progress, computed)
 
 
 class InMemoryJobRepository:

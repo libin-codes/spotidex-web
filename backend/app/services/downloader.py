@@ -234,6 +234,9 @@ def _build_track_stem(track: TrackModel) -> str:
     return f"{safe_name} - {safe_artist}" if safe_artist else safe_name
 
 
+build_track_stem = _build_track_stem
+
+
 def detect_image_mime(data: bytes) -> str | None:
     """Sniff image MIME type from magic bytes; returns None if unrecognized."""
     if len(data) < 4:

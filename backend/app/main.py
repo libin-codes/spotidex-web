@@ -93,6 +93,7 @@ def create_app(
             else InMemoryJobRepository(
                 max_jobs=max(resolved_settings.max_active_jobs * 10, 100),
                 max_tombstones=max(resolved_settings.max_active_jobs * 20, 200),
+                clock=clock if clock is not None else time.monotonic,
             )
         )
         resolved_event_broker = event_broker if event_broker is not None else InMemoryEventBroker()
@@ -109,6 +110,7 @@ def create_app(
                 cache_store=resolved_cache_store,
                 settings=resolved_settings,
                 cover_art_transport=cover_art_transport,
+                clock=clock,
             )
         )
 
@@ -135,6 +137,8 @@ def create_app(
             logger.warning(
                 "Spotify credentials are not configured; /ready will report degraded until set"
             )
+
+        resolved_download_manager.start()
 
         app.state.cache_store = resolved_cache_store
         app.state.cleanup_manager = resolved_download_manager.cleanup_manager

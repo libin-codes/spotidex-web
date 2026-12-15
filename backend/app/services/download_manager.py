@@ -3,16 +3,24 @@ import logging
 import os
 import random
 import re
+import shutil
 import threading
+import time
 import zipfile
-from collections.abc import Awaitable, Callable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
 from app.config import Settings
-from app.errors import ArtifactExpiredError, ConflictError, NotFoundError
+from app.errors import (
+    ArtifactExpiredError,
+    ConflictError,
+    NotFoundError,
+    ServiceUnavailableError,
+)
 from app.logging import log_context
 from app.models import (
     DownloadJob,
@@ -24,15 +32,21 @@ from app.models import (
 from app.services.cache import CacheStore
 from app.services.cleanup import CleanupManager
 from app.services.downloader import (
-    MAX_CONCURRENT,
     MAX_RETRIES,
+    PermanentAudioDownloadError,
     TrackDownloader,
+    build_track_stem,
     classify_download_error,
     download_track,
 )
 from app.services.event_broker import EventBroker, EventSubscription, InMemoryEventBroker
 from app.services.job_store import InMemoryJobRepository, JobRepository
 from app.services.source_matcher import DEFAULT_SOURCE_MATCH_TTL_SECONDS, SourceMatcher
+from app.services.worker_pool import (
+    DEFAULT_MAX_GLOBAL_CONCURRENT_TRACKS,
+    DEFAULT_MAX_PER_JOB_CONCURRENT_TRACKS,
+    TrackWorkerPool,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +54,37 @@ ARCHIVE_FILENAME = "_archive.zip"
 DEFAULT_TOMBSTONE_TTL_SECONDS = 300.0
 DEFAULT_RETRY_BASE_DELAY_SECONDS = 1.0
 DEFAULT_RETRY_MAX_DELAY_SECONDS = 10.0
+DEFAULT_MAX_ACTIVE_JOBS = 10
+DEFAULT_CAPACITY_RETRY_AFTER_SECONDS = 5
+DEFAULT_ABANDONMENT_GRACE_SECONDS = 120.0
+DEFAULT_ABANDONMENT_CHECK_INTERVAL_SECONDS = 5.0
+_INJECTED_CLOCK_CHECK_INTERVAL_SECONDS = 0.02
 
 _DEFAULT_DOWNLOAD_TRACK = download_track
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedArtifact:
+    job: DownloadJob
+    file_path: Path
+    media_type: str
+    filename: str
+    stat_result: os.stat_result
+
+
+def _resolve_unique_zip_filename(stem: str, used_names: set[str]) -> str:
+    """Assign deterministic case-insensitive unique MP3 filenames inside a Collection ZIP."""
+    candidate = f"{stem}.mp3"
+    if candidate.casefold() not in used_names:
+        used_names.add(candidate.casefold())
+        return candidate
+    suffix = 2
+    while True:
+        candidate = f"{stem} ({suffix}).mp3"
+        if candidate.casefold() not in used_names:
+            used_names.add(candidate.casefold())
+            return candidate
+        suffix += 1
 
 
 class DownloadManager:
@@ -61,9 +104,76 @@ class DownloadManager:
         retry_base_delay_seconds: float = DEFAULT_RETRY_BASE_DELAY_SECONDS,
         sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter_fn: Callable[[], float] = random.random,
+        max_active_jobs: int | None = None,
+        max_global_concurrent_tracks: int | None = None,
+        max_per_job_concurrent_tracks: int | None = None,
+        worker_pool: TrackWorkerPool | None = None,
+        abandonment_grace_seconds: float | None = None,
+        abandonment_check_interval_seconds: float | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         if max_retries < 1:
             raise ValueError("max_retries must be at least 1")
+        resolved_max_active_jobs = (
+            max_active_jobs
+            if max_active_jobs is not None
+            else (settings.max_active_jobs if settings is not None else DEFAULT_MAX_ACTIVE_JOBS)
+        )
+        if resolved_max_active_jobs < 1:
+            raise ValueError("max_active_jobs must be at least 1")
+        self._max_active_jobs = resolved_max_active_jobs
+
+        resolved_grace = (
+            float(abandonment_grace_seconds)
+            if abandonment_grace_seconds is not None
+            else float(
+                settings.abandonment_grace_seconds
+                if settings is not None
+                else DEFAULT_ABANDONMENT_GRACE_SECONDS
+            )
+        )
+        if resolved_grace <= 0:
+            raise ValueError("abandonment_grace_seconds must be positive")
+        self._abandonment_grace_seconds = resolved_grace
+
+        if abandonment_check_interval_seconds is not None:
+            if abandonment_check_interval_seconds <= 0:
+                raise ValueError("abandonment_check_interval_seconds must be positive")
+            self._abandonment_check_interval_seconds = float(abandonment_check_interval_seconds)
+        elif clock is not None:
+            self._abandonment_check_interval_seconds = _INJECTED_CLOCK_CHECK_INTERVAL_SECONDS
+        else:
+            self._abandonment_check_interval_seconds = min(
+                DEFAULT_ABANDONMENT_CHECK_INTERVAL_SECONDS,
+                max(0.05, self._abandonment_grace_seconds / 4.0),
+            )
+        self._clock: Callable[[], float] = clock if clock is not None else time.monotonic
+
+        if worker_pool is not None:
+            self._worker_pool = worker_pool
+        else:
+            resolved_max_global = (
+                max_global_concurrent_tracks
+                if max_global_concurrent_tracks is not None
+                else (
+                    settings.max_global_concurrent_tracks
+                    if settings is not None
+                    else DEFAULT_MAX_GLOBAL_CONCURRENT_TRACKS
+                )
+            )
+            resolved_max_per_job = (
+                max_per_job_concurrent_tracks
+                if max_per_job_concurrent_tracks is not None
+                else (
+                    settings.max_per_job_concurrent_tracks
+                    if settings is not None
+                    else DEFAULT_MAX_PER_JOB_CONCURRENT_TRACKS
+                )
+            )
+            self._worker_pool = TrackWorkerPool(
+                max_global_concurrent_tracks=resolved_max_global,
+                max_per_job_concurrent_tracks=resolved_max_per_job,
+            )
         self._job_repo: JobRepository = (
             job_repository if job_repository is not None else InMemoryJobRepository()
         )
@@ -105,6 +215,9 @@ class DownloadManager:
         self._job_tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._eviction_timers: dict[str, asyncio.Task[None]] = {}
+        self._last_observed_at: dict[str, float] = {}
+        self._abandonment_watcher_task: asyncio.Task[None] | None = None
+        self._shutting_down = False
 
     @property
     def job_repository(self) -> JobRepository:
@@ -126,12 +239,60 @@ class DownloadManager:
     def source_matcher(self) -> SourceMatcher:
         return self._track_downloader.source_matcher
 
+    @property
+    def worker_pool(self) -> TrackWorkerPool:
+        return self._worker_pool
+
+    def start(self) -> None:
+        if self._shutting_down:
+            return
+        self._worker_pool.start()
+        if self._abandonment_watcher_task is None or self._abandonment_watcher_task.done():
+            loop = asyncio.get_running_loop()
+            self._abandonment_watcher_task = loop.create_task(
+                self._run_abandonment_watcher(),
+                name="spotidex-abandonment-watcher",
+            )
+
+    def active_background_tasks(self) -> tuple[asyncio.Task[None], ...]:
+        """Return a snapshot of all strongly referenced background tasks."""
+        tasks: list[asyncio.Task[None]] = [
+            *self._worker_pool.worker_tasks,
+            *self._job_tasks.values(),
+            *self._eviction_timers.values(),
+            *self._cleanup.active_timer_tasks(),
+        ]
+        if self._abandonment_watcher_task is not None:
+            tasks.append(self._abandonment_watcher_task)
+        return tuple(tasks)
+
+    def active_job_count(self) -> int:
+        return self._job_repo.active_job_count()
+
+    def check_capacity(self) -> None:
+        if self._shutting_down:
+            raise ServiceUnavailableError(
+                "Server is shutting down; please retry shortly",
+                retry_after=DEFAULT_CAPACITY_RETRY_AFTER_SECONDS,
+            )
+        if self._job_repo.active_job_count() >= self._max_active_jobs:
+            raise ServiceUnavailableError(
+                "Too many active Download Jobs; please retry shortly",
+                retry_after=DEFAULT_CAPACITY_RETRY_AFTER_SECONDS,
+            )
+
     def create_job(self, name: str, type: DownloadJobType, tracks: list[TrackModel]) -> str:
-        job = self._job_repo.create(name, type, tracks)
-        job_id = job.job_id
-        self._cancel_events[job_id] = threading.Event()
+        self.check_capacity()
         job_dir = self._cleanup.create_dir()
+        try:
+            job = self._job_repo.create(name, type, tracks)
+        except Exception:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise
+        job_id = job.job_id
         self._cleanup.register(job_id, job_dir)
+        self._cancel_events[job_id] = threading.Event()
+        self._last_observed_at[job_id] = self._clock()
         with log_context(job_id=job_id):
             logger.info(
                 "Created Download Job (%s) with %d Track(s)",
@@ -143,22 +304,42 @@ class DownloadManager:
     def get_job(self, job_id: str) -> DownloadJob | None:
         return self._job_repo.get(job_id)
 
+    def observe_job(self, job_id: str) -> DownloadJob | None:
+        """Read a Download Job snapshot and record HTTP observer activity."""
+        self.record_observer_activity(job_id)
+        return self._job_repo.get(job_id)
+
+    def record_observer_activity(self, job_id: str) -> None:
+        if job_id in self._last_observed_at:
+            self._last_observed_at[job_id] = self._clock()
+
     def get_job_dir(self, job_id: str) -> str | None:
         return self._cleanup.get_dir(job_id)
 
-    def subscribe_job(self, job_id: str) -> AbstractAsyncContextManager[EventSubscription]:
-        return self._event_broker.subscribe(job_id)
+    @asynccontextmanager
+    async def subscribe_job(self, job_id: str) -> AsyncIterator[EventSubscription]:
+        self.record_observer_activity(job_id)
+        async with self._event_broker.subscribe(job_id) as subscription:
+            self.record_observer_activity(job_id)
+            try:
+                yield subscription
+            finally:
+                self.record_observer_activity(job_id)
 
     def subscriber_count(self, job_id: str) -> int:
         return self._event_broker.subscriber_count(job_id)
 
     def start_download(self, job_id: str, tracks: list[TrackModel]) -> asyncio.Task[None]:
+        self.start()
         task = asyncio.create_task(self._run_download(job_id, tracks))
         self._job_tasks[job_id] = task
         task.add_done_callback(lambda _t, jid=job_id: self._job_tasks.pop(jid, None))
         return task
 
     def cancel_job(self, job_id: str) -> DownloadJob:
+        return self._cancel_job_internal(job_id, reason="request")
+
+    def _cancel_job_internal(self, job_id: str, *, reason: str) -> DownloadJob:
         job = self._job_repo.get(job_id)
         if job is None:
             raise NotFoundError("Download Job not found")
@@ -181,11 +362,21 @@ class DownloadManager:
                 return current
             raise ConflictError("Download Job cannot be cancelled in its current state")
 
+        self._last_observed_at.pop(job_id, None)
+
         with log_context(job_id=job_id):
-            logger.info("Download Job cancelled by request")
+            if reason == "abandoned":
+                logger.info(
+                    "Download Job automatically cancelled due to inactivity "
+                    "(no observers for %.1fs)",
+                    self._abandonment_grace_seconds,
+                )
+            else:
+                logger.info("Download Job cancelled by request")
 
         self._publish(cancelled_job)
         self._event_broker.close_job(job_id)
+        self._worker_pool.cancel_job(job_id)
 
         task = self._job_tasks.get(job_id)
         if task is not None and not task.done():
@@ -194,6 +385,34 @@ class DownloadManager:
         self._cleanup.remove_dir(job_id)
         self._enter_tombstone(job_id)
         return cancelled_job
+
+    def sweep_abandoned_jobs(self) -> list[str]:
+        """Auto-cancel in-progress Download Jobs with no active observers past grace window."""
+        now = self._clock()
+        abandoned_ids: list[str] = []
+        for job_id, last_observed in list(self._last_observed_at.items()):
+            job = self._job_repo.get(job_id)
+            if job is None or job.is_terminal:
+                self._last_observed_at.pop(job_id, None)
+                continue
+            if self._event_broker.subscriber_count(job_id) > 0:
+                self._last_observed_at[job_id] = now
+                continue
+            if (now - last_observed) >= self._abandonment_grace_seconds:
+                try:
+                    self._cancel_job_internal(job_id, reason="abandoned")
+                    abandoned_ids.append(job_id)
+                except NotFoundError, ConflictError:
+                    self._last_observed_at.pop(job_id, None)
+        return abandoned_ids
+
+    async def _run_abandonment_watcher(self) -> None:
+        try:
+            while True:
+                await asyncio.sleep(self._abandonment_check_interval_seconds)
+                self.sweep_abandoned_jobs()
+        except asyncio.CancelledError:
+            pass
 
     def cancel_cleanup_timer(self, job_id: str) -> None:
         self._cleanup.cancel_cleanup(job_id)
@@ -205,6 +424,18 @@ class DownloadManager:
             self._enter_tombstone(job_id)
 
     async def shutdown(self) -> None:
+        self._shutting_down = True
+        watcher = self._abandonment_watcher_task
+        self._abandonment_watcher_task = None
+        if watcher is not None:
+            watcher.cancel()
+            await asyncio.gather(watcher, return_exceptions=True)
+
+        for cancel_event in list(self._cancel_events.values()):
+            cancel_event.set()
+
+        await self._worker_pool.shutdown()
+
         tasks = list(self._job_tasks.values())
         self._job_tasks.clear()
         for task in tasks:
@@ -220,6 +451,7 @@ class DownloadManager:
             await asyncio.gather(*eviction_timers, return_exceptions=True)
 
         self._cancel_events.clear()
+        self._last_observed_at.clear()
         self._event_broker.close_all()
         if self._owns_track_downloader:
             await self._track_downloader.close()
@@ -246,6 +478,7 @@ class DownloadManager:
         tombstoned = self._job_repo.tombstone(job_id, self._tombstone_ttl_seconds)
         self._event_broker.close_job(job_id)
         self._cancel_events.pop(job_id, None)
+        self._last_observed_at.pop(job_id, None)
         if tombstoned and self._tombstone_ttl_seconds > 0:
             self._schedule_tombstone_eviction(job_id)
 
@@ -260,11 +493,14 @@ class DownloadManager:
         self._eviction_timers[job_id] = loop.create_task(self._run_tombstone_eviction(job_id))
 
     async def _run_tombstone_eviction(self, job_id: str) -> None:
+        current_task = asyncio.current_task()
         try:
             await asyncio.sleep(self._tombstone_ttl_seconds)
+            if self._eviction_timers.get(job_id) is not current_task:
+                return
+            self._eviction_timers.pop(job_id, None)
             self._job_repo.evict(job_id)
             self._event_broker.close_job(job_id)
-            self._eviction_timers.pop(job_id, None)
         except asyncio.CancelledError:
             pass
 
@@ -273,7 +509,12 @@ class DownloadManager:
         safe_name = re.sub(r"\s+", " ", safe_name).strip() or "spotidex-download"
         return f"{safe_name}.zip"
 
-    def _build_zip_file(self, job_id: str) -> tuple[Path, str]:
+    def _build_zip_file(
+        self,
+        job_id: str,
+        tracks: list[TrackModel],
+        completed_track_paths: dict[int, Path],
+    ) -> tuple[Path, str]:
         job_dir = self._cleanup.get_dir(job_id)
         if job_dir is None:
             raise FileNotFoundError("Download Job working directory not found")
@@ -283,26 +524,43 @@ class DownloadManager:
             raise FileNotFoundError("Download Job not found")
 
         zip_name = self._build_zip_name(job.name)
-        mp3_files = sorted(Path(job_dir).glob("*.mp3"))
-        if not mp3_files:
+        entries: list[tuple[Path, str]] = []
+        used_names: set[str] = set()
+        for idx, track in enumerate(tracks):
+            mp3_path = completed_track_paths.get(idx)
+            if mp3_path is None or not mp3_path.is_file():
+                continue
+            arcname = _resolve_unique_zip_filename(build_track_stem(track), used_names)
+            entries.append((mp3_path, arcname))
+
+        if not entries:
             raise FileNotFoundError("No MP3 files available to package")
 
-        zip_path = Path(job_dir) / ARCHIVE_FILENAME
-        tmp_path = Path(job_dir) / f"{ARCHIVE_FILENAME}.tmp"
+        job_dir_path = Path(job_dir)
+        zip_path = job_dir_path / ARCHIVE_FILENAME
+        tmp_path = job_dir_path / f"{ARCHIVE_FILENAME}.tmp"
         with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_STORED) as zf:
-            for f in mp3_files:
-                zf.write(f, f.name)
+            for mp3_path, arcname in entries:
+                zf.write(mp3_path, arcname)
         os.replace(tmp_path, zip_path)
+
+        # Clean up per-track staging directories so completed Collection Jobs keep only the ZIP.
+        for staging_dir in job_dir_path.glob(".track_*"):
+            if staging_dir.is_dir():
+                shutil.rmtree(staging_dir, ignore_errors=True)
 
         return zip_path, zip_name
 
-    def prepare_file_serve(self, job_id: str) -> tuple[DownloadJob, Path, str, str]:
+    def _resolve_artifact(self, job_id: str) -> PreparedArtifact:
         job = self._job_repo.get(job_id)
         if job is None:
             raise NotFoundError("Download Job not found")
 
         if job.status != DownloadStatus.COMPLETED:
             raise ConflictError("Download Job not completed")
+
+        if self._cleanup.is_expired(job_id):
+            raise ArtifactExpiredError("Artifact expired")
 
         job_dir = self._cleanup.get_dir(job_id)
         if job_dir is None:
@@ -324,13 +582,55 @@ class DownloadManager:
             media_type = "application/zip"
             filename = job.filename or self._build_zip_name(job.name)
 
-        expires_at = self._cleanup.schedule_cleanup(
-            job_id,
-            on_expired=self._handle_artifact_expired,
-        )
-        updated = self._job_repo.set_expires_at(job_id, expires_at)
+        try:
+            stat_result = os.stat(file_path)
+        except OSError as exc:
+            raise ArtifactExpiredError("Artifact expired") from exc
 
-        return updated if updated is not None else job, file_path, media_type, filename
+        return PreparedArtifact(
+            job=job,
+            file_path=file_path,
+            media_type=media_type,
+            filename=filename,
+            stat_result=stat_result,
+        )
+
+    def inspect_file_serve(self, job_id: str) -> PreparedArtifact:
+        """Strictly read-only Artifact lookup for HEAD checks (never mutates TTL or refcount)."""
+        return self._resolve_artifact(job_id)
+
+    def acquire_file_serve(self, job_id: str) -> tuple[PreparedArtifact, Callable[[], None]]:
+        """Acquire a transfer-safe Artifact handle and refresh its 5-minute TTL for GET streams."""
+        prepared = self._resolve_artifact(job_id)
+        if not self._cleanup.begin_transfer(job_id):
+            raise ArtifactExpiredError("Artifact expired")
+
+        released = False
+
+        def release() -> None:
+            nonlocal released
+            if not released:
+                released = True
+                self._cleanup.end_transfer(job_id)
+
+        try:
+            expires_at = self._cleanup.schedule_cleanup(
+                job_id,
+                on_expired=self._handle_artifact_expired,
+            )
+            updated = self._job_repo.set_expires_at(job_id, expires_at)
+        except Exception:
+            release()
+            raise
+
+        refreshed = PreparedArtifact(
+            job=updated if updated is not None else prepared.job,
+            file_path=prepared.file_path,
+            media_type=prepared.media_type,
+            filename=prepared.filename,
+            stat_result=prepared.stat_result,
+        )
+        return refreshed, release
 
     async def _run_download(self, job_id: str, tracks: list[TrackModel]) -> None:
         with log_context(job_id=job_id):
@@ -349,17 +649,27 @@ class DownloadManager:
                 return
             self._publish(started)
 
-            semaphore = asyncio.Semaphore(MAX_CONCURRENT)
+            is_collection = started.type != DownloadJobType.TRACK
+            completed_track_paths: dict[int, Path] = {}
 
             async def download_one(i: int, track: TrackModel) -> None:
-                async with semaphore:
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+
+                target_dir = str(Path(job_dir) / f".track_{i:04d}") if is_collection else job_dir
+                last_error: str | None = None
+                for attempt in range(self._max_retries):
                     if cancel_event is not None and cancel_event.is_set():
                         return
 
-                    last_error: str | None = None
-                    for attempt in range(self._max_retries):
+                    async def _run_attempt() -> Path | None:
                         if cancel_event is not None and cancel_event.is_set():
-                            return
+                            return None
+
+                        if is_collection:
+                            stage_path = Path(target_dir)
+                            shutil.rmtree(stage_path, ignore_errors=True)
+                            stage_path.mkdir(parents=True, exist_ok=True)
 
                         self._publish(
                             self._job_repo.update_track_progress(
@@ -396,75 +706,93 @@ class DownloadManager:
                                 loop.call_soon_threadsafe(dispatch, pct)
 
                         try:
+                            produced: Path | None
                             if self._explicit_track_downloader is not None:
-                                await self._explicit_track_downloader.download(
+                                produced = await self._explicit_track_downloader.download(
                                     track,
-                                    job_dir,
+                                    target_dir,
                                     on_progress,
                                     cancel_event=cancel_event,
                                 )
                             elif download_track is not _DEFAULT_DOWNLOAD_TRACK:
-                                await asyncio.to_thread(download_track, track, job_dir, on_progress)
+                                produced = await asyncio.to_thread(
+                                    download_track, track, target_dir, on_progress
+                                )
                             else:
-                                await self._track_downloader.download(
+                                produced = await self._track_downloader.download(
                                     track,
-                                    job_dir,
+                                    target_dir,
                                     on_progress,
                                     cancel_event=cancel_event,
                                 )
+                            if isinstance(produced, Path) and produced.is_file():
+                                return produced
+                            candidates = sorted(Path(target_dir).glob("*.mp3"))
+                            if candidates:
+                                return candidates[0]
+                            raise PermanentAudioDownloadError(
+                                "Audio extraction did not produce an MP3 file"
+                            )
+                        finally:
                             attempt_state["done"] = True
-                            if cancel_event is not None and cancel_event.is_set():
-                                return
-                            self._publish(self._job_repo.mark_track_completed(job_id, i))
+
+                    try:
+                        produced_path = await self._worker_pool.submit(job_id, _run_attempt)
+                        if cancel_event is not None and cancel_event.is_set():
                             return
-                        except asyncio.CancelledError:
-                            attempt_state["done"] = True
-                            raise
-                        except Exception as exc:
-                            attempt_state["done"] = True
-                            if cancel_event is not None and cancel_event.is_set():
-                                return
+                        if produced_path is not None:
+                            completed_track_paths[i] = produced_path
+                        self._publish(self._job_repo.mark_track_completed(job_id, i))
+                        return
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        if cancel_event is not None and cancel_event.is_set():
+                            return
 
-                            classified = classify_download_error(exc)
-                            last_error = classified.user_message
-                            has_more_attempts = attempt + 1 < self._max_retries
+                        classified = classify_download_error(exc)
+                        last_error = classified.user_message
+                        has_more_attempts = attempt + 1 < self._max_retries
 
-                            if classified.retryable and has_more_attempts:
-                                delay = self._compute_retry_delay(attempt)
-                                logger.warning(
-                                    "Track Task attempt %d/%d failed transiently for %s; "
-                                    "retrying in %.2fs",
-                                    attempt + 1,
-                                    self._max_retries,
-                                    track.spotify_id,
-                                    delay,
-                                    exc_info=exc,
-                                )
-                                self._publish(
-                                    self._job_repo.update_track_progress(
-                                        job_id, i, TrackDownloadStatus.DOWNLOADING, 0.0, None
-                                    )
-                                )
-                                await self._sleep_fn(delay)
-                                continue
-
-                            logger.error(
-                                "Track Task failed for %s (%s): %s",
+                        if classified.retryable and has_more_attempts:
+                            delay = self._compute_retry_delay(attempt)
+                            logger.warning(
+                                "Track Task attempt %d/%d failed transiently for %s; "
+                                "retrying in %.2fs",
+                                attempt + 1,
+                                self._max_retries,
                                 track.spotify_id,
-                                "permanent" if not classified.retryable else "retries exhausted",
-                                exc,
+                                delay,
                                 exc_info=exc,
                             )
-                            break
+                            self._publish(
+                                self._job_repo.update_track_progress(
+                                    job_id, i, TrackDownloadStatus.DOWNLOADING, 0.0, None
+                                )
+                            )
+                            await self._sleep_fn(delay)
+                            continue
 
-                    if cancel_event is not None and cancel_event.is_set():
-                        return
-                    self._publish(self._job_repo.mark_track_failed(job_id, i, last_error))
+                        logger.error(
+                            "Track Task failed for %s (%s): %s",
+                            track.spotify_id,
+                            "permanent" if not classified.retryable else "retries exhausted",
+                            exc,
+                            exc_info=exc,
+                        )
+                        break
+
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+                self._publish(self._job_repo.mark_track_failed(job_id, i, last_error))
 
             try:
                 await asyncio.gather(*[download_one(i, t) for i, t in enumerate(tracks)])
             except asyncio.CancelledError:
-                if cancel_event is not None and cancel_event.is_set():
+                if self._shutting_down:
+                    logger.info("Download Job cancelled during shutdown")
+                    self._event_broker.close_job(job_id)
+                elif cancel_event is not None and cancel_event.is_set():
                     logger.info("Download Job task stopped after cancellation")
                 else:
                     logger.info("Download Job cancelled during shutdown")
@@ -490,17 +818,24 @@ class DownloadManager:
 
             try:
                 if job.type == DownloadJobType.TRACK:
-                    mp3_files = sorted(Path(job_dir).glob("*.mp3"))
-                    if not mp3_files:
-                        raise FileNotFoundError("Downloaded MP3 file not found")
-                    ready_path = mp3_files[0]
+                    ready_path = completed_track_paths.get(0)
+                    if ready_path is None or not ready_path.is_file():
+                        mp3_files = sorted(Path(job_dir).glob("*.mp3"))
+                        if not mp3_files:
+                            raise FileNotFoundError("Downloaded MP3 file not found")
+                        ready_path = mp3_files[0]
                     ready_name = ready_path.name
                 else:
                     packaging_job = self._job_repo.set_status(job_id, DownloadStatus.PACKAGING)
                     if packaging_job is None:
                         return
                     self._publish(packaging_job)
-                    ready_path, ready_name = await asyncio.to_thread(self._build_zip_file, job_id)
+                    ready_path, ready_name = await asyncio.to_thread(
+                        self._build_zip_file,
+                        job_id,
+                        tracks,
+                        completed_track_paths,
+                    )
 
                 if cancel_event is not None and cancel_event.is_set():
                     self._cleanup.remove_dir(job_id)
@@ -520,9 +855,13 @@ class DownloadManager:
                 self._publish(completed_job)
                 self._event_broker.close_job(job_id)
                 self._cancel_events.pop(job_id, None)
+                self._last_observed_at.pop(job_id, None)
                 logger.info("Download Job completed: %s", ready_name)
             except asyncio.CancelledError:
-                if cancel_event is not None and cancel_event.is_set():
+                if self._shutting_down:
+                    logger.info("Download Job packaging cancelled during shutdown")
+                    self._event_broker.close_job(job_id)
+                elif cancel_event is not None and cancel_event.is_set():
                     logger.info("Download Job packaging stopped after cancellation")
                 else:
                     logger.info("Download Job packaging cancelled during shutdown")

@@ -1,11 +1,14 @@
 import asyncio
 import contextlib
 import json
+import os
 import re
+from collections.abc import Callable, Mapping
 from urllib.parse import quote
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
+from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocketState
 
 from app.dependencies import DownloadManagerDep, SettingsDep, SpotifyServiceDep
@@ -42,21 +45,69 @@ def _build_content_disposition(filename: str, fallback: str = "spotidex-download
     return f"attachment; filename=\"{ascii_filename}\"; filename*=UTF-8''{encoded_filename}"
 
 
-def _build_file_response(manager: DownloadManager, job_id: str) -> FileResponse:
-    bind_job_id(job_id)
-    job, file_path, media_type, filename = manager.prepare_file_serve(job_id)
+class _TrackedFileResponse(FileResponse):
+    """FileResponse that always releases its active-transfer refcount on stream end or error."""
+
+    def __init__(
+        self,
+        path: str | os.PathLike[str],
+        *,
+        on_release: Callable[[], None],
+        media_type: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        stat_result: os.stat_result | None = None,
+    ) -> None:
+        super().__init__(
+            path=path,
+            media_type=media_type,
+            headers=headers,
+            stat_result=stat_result,
+        )
+        self._on_release = on_release
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._on_release()
+
+
+def _artifact_headers(job_type: DownloadJobType, filename: str) -> dict[str, str]:
     fallback = (
-        "spotidex-download.mp3" if job.type == DownloadJobType.TRACK else "spotidex-download.zip"
+        "spotidex-download.mp3" if job_type == DownloadJobType.TRACK else "spotidex-download.zip"
     )
+    return {
+        "Content-Disposition": _build_content_disposition(filename, fallback=fallback),
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    }
+
+
+def _build_head_file_response(manager: DownloadManager, job_id: str) -> FileResponse:
+    bind_job_id(job_id)
+    prepared = manager.inspect_file_serve(job_id)
     return FileResponse(
-        path=str(file_path),
-        media_type=media_type,
-        headers={
-            "Content-Disposition": _build_content_disposition(filename, fallback=fallback),
-            "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "private, no-store",
-        },
+        path=str(prepared.file_path),
+        media_type=prepared.media_type,
+        headers=_artifact_headers(prepared.job.type, prepared.filename),
+        stat_result=prepared.stat_result,
     )
+
+
+def _build_get_file_response(manager: DownloadManager, job_id: str) -> FileResponse:
+    bind_job_id(job_id)
+    prepared, release = manager.acquire_file_serve(job_id)
+    try:
+        return _TrackedFileResponse(
+            path=str(prepared.file_path),
+            on_release=release,
+            media_type=prepared.media_type,
+            headers=_artifact_headers(prepared.job.type, prepared.filename),
+            stat_result=prepared.stat_result,
+        )
+    except Exception:
+        release()
+        raise
 
 
 def _is_client_ping(raw_text: str) -> bool:
@@ -136,6 +187,7 @@ async def download_track(
     manager: DownloadManagerDep,
 ) -> DownloadResponse:
     validated_id = validate_spotify_id(payload.spotify_id, resource="Track")
+    manager.check_capacity()
     track = await spotify.get_track(validated_id)
     job_id = manager.create_job(track.name, DownloadJobType.TRACK, [track])
     bind_job_id(job_id)
@@ -155,6 +207,7 @@ async def download_playlist(
         payload.track_ids,
         max_tracks=settings.max_tracks_per_job,
     )
+    manager.check_capacity()
     playlist = await spotify.get_playlist(validated_id)
     selected_tracks = _select_collection_tracks(
         playlist.tracks,
@@ -180,6 +233,7 @@ async def download_album(
         payload.track_ids,
         max_tracks=settings.max_tracks_per_job,
     )
+    manager.check_capacity()
     album = await spotify.get_album(validated_id)
     selected_tracks = _select_collection_tracks(
         album.tracks,
@@ -196,7 +250,7 @@ async def download_album(
 @router.get("/{job_id}", response_model=DownloadJob)
 async def get_download_job(job_id: str, manager: DownloadManagerDep) -> DownloadJob:
     bind_job_id(job_id)
-    job = manager.get_job(job_id)
+    job = manager.observe_job(job_id)
     if job is None:
         raise NotFoundError("Download Job not found")
     return job
@@ -310,9 +364,9 @@ async def download_status(
 
 @router.head("/{job_id}/file", response_model=None)
 async def head_download_file(job_id: str, manager: DownloadManagerDep) -> FileResponse:
-    return _build_file_response(manager, job_id)
+    return _build_head_file_response(manager, job_id)
 
 
 @router.get("/{job_id}/file", response_model=None)
 async def download_file(job_id: str, manager: DownloadManagerDep) -> FileResponse:
-    return _build_file_response(manager, job_id)
+    return _build_get_file_response(manager, job_id)
