@@ -122,7 +122,7 @@ function App() {
         <div className="relative flex h-dvh flex-col overflow-hidden bg-background text-foreground">
           <AmbientBackdrop coverUrl={activeAmbientCover} />
 
-          <div className="relative z-10 flex min-h-0 flex-1 flex-col">
+          <div className="relative z-10 flex min-h-0 flex-1 flex-col pl-[env(safe-area-inset-left,0px)] pr-[env(safe-area-inset-right,0px)]">
             <AppHeader
               canGoBack={canGoBack}
               onBack={handleBack}

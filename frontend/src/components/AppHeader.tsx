@@ -34,7 +34,7 @@ export function AppHeader({
   };
 
   return (
-    <header className="sticky top-0 z-30 shrink-0 pt-[max(0.5rem,env(safe-area-inset-top))]">
+    <header className="sticky top-0 z-30 shrink-0 pt-[max(0.5rem,env(safe-area-inset-top,0px))]">
       <div className="mx-auto flex h-16 w-full max-w-[680px] items-center justify-between gap-3 px-4">
         <div className="flex min-w-0 items-center gap-2">
           <AnimatePresence mode="popLayout" initial={false}>

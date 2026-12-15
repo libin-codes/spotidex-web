@@ -119,7 +119,7 @@ export function SearchBar({
   const showClear = trimmedInput.length > 0;
 
   return (
-    <div className="shrink-0 pt-2 pb-[max(0.875rem,env(safe-area-inset-bottom))] md:pt-1">
+    <div className="shrink-0 pt-2 pb-[max(0.875rem,env(safe-area-inset-bottom,0px))] md:pt-1">
       <div className="mx-auto w-full max-w-[680px] px-4">
         <form
           onSubmit={(e) => {

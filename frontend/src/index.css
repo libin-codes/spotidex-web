@@ -305,6 +305,13 @@
     overscroll-behavior-y: none;
   }
 
+  @media (display-mode: standalone) {
+    html,
+    body {
+      overscroll-behavior: none;
+    }
+  }
+
   h1,
   h2,
   h3 {
