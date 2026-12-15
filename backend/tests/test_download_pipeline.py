@@ -1,4 +1,5 @@
 import asyncio
+import io
 import threading
 import zipfile
 from collections.abc import Callable
@@ -112,8 +113,6 @@ async def test_single_track_pipeline_and_repeatable_file_serve(
             assert second_get.status_code == 200
             assert second_get.content == first_get.content
 
-            manager.remove_job_dir(job_id)
-
 
 @pytest.mark.asyncio
 async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
@@ -196,12 +195,9 @@ async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
                 assert res2.status_code == 200
                 assert res2.content == res1.content
 
-                tmp_zip = Path(manager.get_job_dir(job_id) or "") / "_archive.zip"
-                with zipfile.ZipFile(tmp_zip, "r") as zf:
+                with zipfile.ZipFile(io.BytesIO(res1.content), "r") as zf:
                     names = sorted(zf.namelist())
                 assert names == ["Song One - Artist A.mp3", "Song Two - Artist B.mp3"]
-
-                manager.remove_job_dir(job_id)
     finally:
         release_tracks.set()
 
@@ -236,5 +232,3 @@ def test_websocket_reconnect_after_completion_returns_snapshot(
             snapshot = ws.receive_json()
             assert snapshot["status"] == "completed"
             assert snapshot["filename"] == "Reconnect Track - Artist WS.mp3"
-
-        app.state.download_manager.remove_job_dir(job_id)

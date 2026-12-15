@@ -1,15 +1,10 @@
 import asyncio
 import logging
-import os
 import random
-import re
-import shutil
 import threading
 import time
-import zipfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -31,13 +26,17 @@ from app.models import (
     TrackDownloadStatus,
     TrackModel,
 )
+from app.services.artifact_store import (
+    DEFAULT_ARTIFACT_TTL_SECONDS,
+    ActiveArtifactTransfer,
+    ArtifactStore,
+    PreparedArtifact,
+)
 from app.services.cache import CacheStore
-from app.services.cleanup import CleanupManager
 from app.services.downloader import (
     MAX_RETRIES,
     PermanentAudioDownloadError,
     TrackDownloader,
-    build_track_stem,
     classify_download_error,
 )
 from app.services.event_broker import EventBroker, EventSubscription, InMemoryEventBroker
@@ -52,7 +51,6 @@ from app.services.worker_pool import (
 
 logger = logging.getLogger(__name__)
 
-ARCHIVE_FILENAME = "_archive.zip"
 DEFAULT_TOMBSTONE_TTL_SECONDS = 300.0
 DEFAULT_RETRY_BASE_DELAY_SECONDS = 1.0
 DEFAULT_RETRY_MAX_DELAY_SECONDS = 10.0
@@ -68,15 +66,6 @@ DEFAULT_ABANDONMENT_CHECK_INTERVAL_SECONDS = 5.0
 _INJECTED_CLOCK_CHECK_INTERVAL_SECONDS = 0.02
 
 
-@dataclass(frozen=True, slots=True)
-class PreparedArtifact:
-    job: DownloadJob
-    file_path: Path
-    media_type: str
-    filename: str
-    stat_result: os.stat_result
-
-
 def _resolve_setting[T](
     explicit: T | None,
     settings: Settings | None,
@@ -90,28 +79,13 @@ def _resolve_setting[T](
     return default
 
 
-def _resolve_unique_zip_filename(stem: str, used_names: set[str]) -> str:
-    """Assign deterministic case-insensitive unique MP3 filenames inside a Collection ZIP."""
-    candidate = f"{stem}.mp3"
-    if candidate.casefold() not in used_names:
-        used_names.add(candidate.casefold())
-        return candidate
-    suffix = 2
-    while True:
-        candidate = f"{stem} ({suffix}).mp3"
-        if candidate.casefold() not in used_names:
-            used_names.add(candidate.casefold())
-            return candidate
-        suffix += 1
-
-
 class DownloadManager:
     def __init__(
         self,
         *,
         job_repository: JobRepository | None = None,
         event_broker: EventBroker | None = None,
-        cleanup: CleanupManager | None = None,
+        artifact_store: ArtifactStore | None = None,
         tombstone_ttl_seconds: float = DEFAULT_TOMBSTONE_TTL_SECONDS,
         track_downloader: TrackDownloader | None = None,
         source_matcher: SourceMatcher | None = None,
@@ -217,11 +191,23 @@ class DownloadManager:
         self._event_broker: EventBroker = (
             event_broker if event_broker is not None else InMemoryEventBroker()
         )
-        self._cleanup = cleanup if cleanup is not None else CleanupManager()
+        self._artifact_store = (
+            artifact_store
+            if artifact_store is not None
+            else ArtifactStore(
+                temp_dir=settings.resolved_temp_dir if settings is not None else None,
+                artifact_ttl_seconds=(
+                    settings.artifact_ttl_seconds
+                    if settings is not None
+                    else DEFAULT_ARTIFACT_TTL_SECONDS
+                ),
+                clock=clock,
+            )
+        )
         self._temp_used_bytes_probe: Callable[[], int] = (
             disk_probe.temp_used_bytes
             if disk_probe is not None and disk_probe.temp_used_bytes is not None
-            else self._cleanup.total_temp_bytes
+            else self._artifact_store.total_used_bytes
         )
         self._disk_free_bytes_probe: Callable[[Path], int] = (
             disk_probe.disk_free_bytes
@@ -276,8 +262,8 @@ class DownloadManager:
         return self._event_broker
 
     @property
-    def cleanup_manager(self) -> CleanupManager:
-        return self._cleanup
+    def artifact_store(self) -> ArtifactStore:
+        return self._artifact_store
 
     @property
     def track_downloader(self) -> TrackDownloader:
@@ -308,7 +294,7 @@ class DownloadManager:
             *self._worker_pool.worker_tasks,
             *self._job_tasks.values(),
             *self._eviction_timers.values(),
-            *self._cleanup.active_timer_tasks(),
+            *self._artifact_store.active_timer_tasks(),
         ]
         if self._abandonment_watcher_task is not None:
             tasks.append(self._abandonment_watcher_task)
@@ -359,7 +345,7 @@ class DownloadManager:
                 retry_after=DEFAULT_DISK_RETRY_AFTER_SECONDS,
             )
 
-        temp_root = self._cleanup.base_dir
+        temp_root = self._artifact_store.base_dir
         try:
             free_bytes = self._disk_free_bytes_probe(temp_root)
         except OSError as exc:
@@ -423,14 +409,13 @@ class DownloadManager:
         client_ip: str | None = None,
     ) -> str:
         self.check_capacity(client_ip=client_ip)
-        job_dir = self._cleanup.create_dir()
-        try:
-            job = self._job_repo.create(name, type, tracks)
-        except Exception:
-            shutil.rmtree(job_dir, ignore_errors=True)
-            raise
+        job = self._job_repo.create(name, type, tracks)
         job_id = job.job_id
-        self._cleanup.register(job_id, job_dir)
+        try:
+            self._artifact_store.open_workspace(job_id)
+        except Exception:
+            self._job_repo.evict(job_id)
+            raise
         self._cancel_events[job_id] = threading.Event()
         self._last_observed_at[job_id] = self._clock()
         if client_ip is not None:
@@ -453,7 +438,7 @@ class DownloadManager:
         if job is None:
             return None
         if job.status == DownloadStatus.COMPLETED and (
-            self._job_repo.is_tombstoned(job_id) or self._cleanup.is_expired(job_id)
+            self._job_repo.is_tombstoned(job_id) or self._artifact_store.is_expired(job_id)
         ):
             return None
         return job
@@ -466,9 +451,6 @@ class DownloadManager:
     def record_observer_activity(self, job_id: str) -> None:
         if job_id in self._last_observed_at:
             self._last_observed_at[job_id] = self._clock()
-
-    def get_job_dir(self, job_id: str) -> str | None:
-        return self._cleanup.get_dir(job_id)
 
     @asynccontextmanager
     async def subscribe_job(self, job_id: str) -> AsyncIterator[EventSubscription]:
@@ -537,7 +519,7 @@ class DownloadManager:
         if task is not None and not task.done():
             task.cancel()
 
-        self._cleanup.remove_dir(job_id)
+        self._artifact_store.discard(job_id)
         self._enter_tombstone(job_id)
         return cancelled_job
 
@@ -568,15 +550,6 @@ class DownloadManager:
                 self.sweep_abandoned_jobs()
         except asyncio.CancelledError:
             pass
-
-    def cancel_cleanup_timer(self, job_id: str) -> None:
-        self._cleanup.cancel_cleanup(job_id)
-
-    def remove_job_dir(self, job_id: str) -> None:
-        self._cleanup.remove_dir(job_id)
-        job = self._job_repo.get(job_id)
-        if job is not None and job.status == DownloadStatus.COMPLETED:
-            self._enter_tombstone(job_id)
 
     async def shutdown(self) -> None:
         self._shutting_down = True
@@ -612,7 +585,7 @@ class DownloadManager:
         self._event_broker.close_all()
         if self._owns_track_downloader:
             await self._track_downloader.close()
-        await self._cleanup.shutdown()
+        await self._artifact_store.shutdown()
 
     def _compute_retry_delay(self, attempt: int) -> float:
         base = min(
@@ -662,133 +635,39 @@ class DownloadManager:
         except asyncio.CancelledError:
             pass
 
-    def _build_zip_name(self, name: str) -> str:
-        safe_name = re.sub(r"[^\w\- ]", "", name)
-        safe_name = re.sub(r"\s+", " ", safe_name).strip() or "spotidex-download"
-        return f"{safe_name}.zip"
-
-    def _build_zip_file(
-        self,
-        job_id: str,
-        tracks: list[TrackModel],
-        completed_track_paths: dict[int, Path],
-    ) -> tuple[Path, str]:
-        job_dir = self._cleanup.get_dir(job_id)
-        if job_dir is None:
-            raise FileNotFoundError("Download Job working directory not found")
-
-        job = self._job_repo.get(job_id)
-        if job is None:
-            raise FileNotFoundError("Download Job not found")
-
-        zip_name = self._build_zip_name(job.name)
-        entries: list[tuple[Path, str]] = []
-        used_names: set[str] = set()
-        for idx, track in enumerate(tracks):
-            mp3_path = completed_track_paths.get(idx)
-            if mp3_path is None or not mp3_path.is_file():
-                continue
-            arcname = _resolve_unique_zip_filename(build_track_stem(track), used_names)
-            entries.append((mp3_path, arcname))
-
-        if not entries:
-            raise FileNotFoundError("No MP3 files available to package")
-
-        job_dir_path = Path(job_dir)
-        zip_path = job_dir_path / ARCHIVE_FILENAME
-        tmp_path = job_dir_path / f"{ARCHIVE_FILENAME}.tmp"
-        with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_STORED) as zf:
-            for mp3_path, arcname in entries:
-                zf.write(mp3_path, arcname)
-        os.replace(tmp_path, zip_path)
-
-        # Clean up per-track staging directories so completed Collection Jobs keep only the ZIP.
-        for staging_dir in job_dir_path.glob(".track_*"):
-            if staging_dir.is_dir():
-                shutil.rmtree(staging_dir, ignore_errors=True)
-
-        return zip_path, zip_name
-
-    def _resolve_artifact(self, job_id: str) -> PreparedArtifact:
+    def inspect_file_serve(self, job_id: str) -> PreparedArtifact:
+        """Strictly read-only Artifact lookup for HEAD checks (never mutates TTL or refcount)."""
         job = self._job_repo.get(job_id)
         if job is None:
             raise NotFoundError("Download Job not found")
-
         if job.status != DownloadStatus.COMPLETED:
             raise ConflictError("Download Job not completed")
-
-        if self._cleanup.is_expired(job_id):
-            raise ArtifactExpiredError("Artifact expired")
-
-        job_dir = self._cleanup.get_dir(job_id)
-        if job_dir is None:
-            raise ArtifactExpiredError("Artifact expired")
-
-        dir_path = Path(job_dir)
-        if job.type == DownloadJobType.TRACK:
-            mp3_files = sorted(dir_path.glob("*.mp3"))
-            if not mp3_files:
-                raise ArtifactExpiredError("Artifact expired")
-            file_path = mp3_files[0]
-            media_type = "audio/mpeg"
-            filename = job.filename or file_path.name
-        else:
-            zip_path = dir_path / ARCHIVE_FILENAME
-            if not zip_path.is_file():
-                raise ArtifactExpiredError("Artifact expired")
-            file_path = zip_path
-            media_type = "application/zip"
-            filename = job.filename or self._build_zip_name(job.name)
-
         try:
-            stat_result = os.stat(file_path)
-        except OSError as exc:
+            return self._artifact_store.inspect(job_id)
+        except NotFoundError as exc:
             raise ArtifactExpiredError("Artifact expired") from exc
 
-        return PreparedArtifact(
-            job=job,
-            file_path=file_path,
-            media_type=media_type,
-            filename=filename,
-            stat_result=stat_result,
-        )
-
-    def inspect_file_serve(self, job_id: str) -> PreparedArtifact:
-        """Strictly read-only Artifact lookup for HEAD checks (never mutates TTL or refcount)."""
-        return self._resolve_artifact(job_id)
-
-    def acquire_file_serve(self, job_id: str) -> tuple[PreparedArtifact, Callable[[], None]]:
-        """Acquire a transfer-safe Artifact handle and refresh its 5-minute TTL for GET streams."""
-        prepared = self._resolve_artifact(job_id)
-        if not self._cleanup.begin_transfer(job_id):
-            raise ArtifactExpiredError("Artifact expired")
-
-        released = False
-
-        def release() -> None:
-            nonlocal released
-            if not released:
-                released = True
-                self._cleanup.end_transfer(job_id)
-
+    def acquire_file_serve(self, job_id: str) -> ActiveArtifactTransfer:
+        """Acquire a transfer-safe Artifact lease and refresh its TTL for GET streams."""
+        job = self._job_repo.get(job_id)
+        if job is None:
+            raise NotFoundError("Download Job not found")
+        if job.status != DownloadStatus.COMPLETED:
+            raise ConflictError("Download Job not completed")
         try:
-            expires_at = self._cleanup.schedule_cleanup(
+            transfer = self._artifact_store.acquire_transfer(
                 job_id,
                 on_expired=self._handle_artifact_expired,
             )
-            updated = self._job_repo.set_expires_at(job_id, expires_at)
-        except Exception:
-            release()
-            raise
+        except NotFoundError as exc:
+            raise ArtifactExpiredError("Artifact expired") from exc
 
-        refreshed = PreparedArtifact(
-            job=updated if updated is not None else prepared.job,
-            file_path=prepared.file_path,
-            media_type=prepared.media_type,
-            filename=prepared.filename,
-            stat_result=prepared.stat_result,
-        )
-        return refreshed, release
+        try:
+            self._job_repo.set_expires_at(job_id, transfer.expires_at)
+        except Exception:
+            transfer.release()
+            raise
+        return transfer
 
     async def _run_download(self, job_id: str, tracks: list[TrackModel]) -> None:
         try:
@@ -800,11 +679,10 @@ class DownloadManager:
         with log_context(job_id=job_id):
             cancel_event = self._cancel_events.get(job_id)
             if cancel_event is not None and cancel_event.is_set():
-                self._cleanup.remove_dir(job_id)
+                self._artifact_store.discard(job_id)
                 return
 
-            job_dir = self._cleanup.get_dir(job_id)
-            if job_dir is None:
+            if self._artifact_store.is_expired(job_id):
                 return
 
             loop = asyncio.get_running_loop()
@@ -813,14 +691,12 @@ class DownloadManager:
                 return
             self._publish(started)
 
-            is_collection = started.type != DownloadJobType.TRACK
             completed_track_paths: dict[int, Path] = {}
 
             async def download_one(i: int, track: TrackModel) -> None:
                 if cancel_event is not None and cancel_event.is_set():
                     return
 
-                target_dir = str(Path(job_dir) / f".track_{i:04d}") if is_collection else job_dir
                 last_error: str | None = None
                 for attempt in range(self._max_retries):
                     if cancel_event is not None and cancel_event.is_set():
@@ -831,10 +707,10 @@ class DownloadManager:
                             if cancel_event is not None and cancel_event.is_set():
                                 return None
 
-                            if is_collection:
-                                stage_path = Path(target_dir)
-                                shutil.rmtree(stage_path, ignore_errors=True)
-                                stage_path.mkdir(parents=True, exist_ok=True)
+                            try:
+                                target_dir = self._artifact_store.open_track_staging_dir(job_id, i)
+                            except NotFoundError:
+                                return None
 
                             self._publish(
                                 self._job_repo.update_track_progress(
@@ -873,18 +749,15 @@ class DownloadManager:
                             try:
                                 produced = await self._track_downloader.download(
                                     track,
-                                    target_dir,
+                                    str(target_dir),
                                     on_progress,
                                     cancel_event=cancel_event,
                                 )
-                                if isinstance(produced, Path) and produced.is_file():
-                                    return produced
-                                candidates = sorted(Path(target_dir).glob("*.mp3"))
-                                if candidates:
-                                    return candidates[0]
-                                raise PermanentAudioDownloadError(
-                                    "Audio extraction did not produce an MP3 file"
-                                )
+                                if not produced.is_file():
+                                    raise PermanentAudioDownloadError(
+                                        "Audio extraction did not produce an MP3 file"
+                                    )
+                                return produced
                             finally:
                                 attempt_state["done"] = True
 
@@ -892,8 +765,9 @@ class DownloadManager:
                         produced_path = await self._worker_pool.submit(job_id, _run_attempt)
                         if cancel_event is not None and cancel_event.is_set():
                             return
-                        if produced_path is not None:
-                            completed_track_paths[i] = produced_path
+                        if produced_path is None:
+                            return
+                        completed_track_paths[i] = produced_path
                         self._publish(self._job_repo.mark_track_completed(job_id, i))
                         return
                     except asyncio.CancelledError:
@@ -949,11 +823,11 @@ class DownloadManager:
                 else:
                     logger.info("Download Job cancelled during shutdown")
                     self._event_broker.close_job(job_id)
-                self._cleanup.remove_dir(job_id)
+                self._artifact_store.discard(job_id)
                 raise
 
             if cancel_event is not None and cancel_event.is_set():
-                self._cleanup.remove_dir(job_id)
+                self._artifact_store.discard(job_id)
                 return
 
             job = self._job_repo.get(job_id)
@@ -963,7 +837,7 @@ class DownloadManager:
             if job.completed == 0 or job.failed == job.total:
                 self._publish(self._job_repo.set_status(job_id, DownloadStatus.FAILED))
                 self._event_broker.close_job(job_id)
-                self._cleanup.remove_dir(job_id)
+                self._artifact_store.discard(job_id)
                 self._enter_tombstone(job_id)
                 logger.warning("Download Job failed with %d failed Track(s)", job.failed)
                 return
@@ -971,37 +845,36 @@ class DownloadManager:
             try:
                 if job.type == DownloadJobType.TRACK:
                     ready_path = completed_track_paths.get(0)
-                    if ready_path is None or not ready_path.is_file():
-                        mp3_files = sorted(Path(job_dir).glob("*.mp3"))
-                        if not mp3_files:
-                            raise FileNotFoundError("Downloaded MP3 file not found")
-                        ready_path = mp3_files[0]
-                    ready_name = ready_path.name
+                    if ready_path is None:
+                        raise FileNotFoundError("Downloaded MP3 file not found")
+                    artifact = self._artifact_store.finalize_track(
+                        job_id,
+                        tracks[0],
+                        ready_path,
+                        on_expired=self._handle_artifact_expired,
+                    )
                 else:
                     packaging_job = self._job_repo.set_status(job_id, DownloadStatus.PACKAGING)
                     if packaging_job is None:
                         return
                     self._publish(packaging_job)
-                    ready_path, ready_name = await asyncio.to_thread(
-                        self._build_zip_file,
+                    artifact = await self._artifact_store.finalize_collection(
                         job_id,
+                        job.name,
                         tracks,
                         completed_track_paths,
+                        on_expired=self._handle_artifact_expired,
                     )
 
                 if cancel_event is not None and cancel_event.is_set():
-                    self._cleanup.remove_dir(job_id)
+                    self._artifact_store.discard(job_id)
                     return
 
-                expires_at = self._cleanup.schedule_cleanup(
-                    job_id,
-                    on_expired=self._handle_artifact_expired,
-                )
                 self._job_repo.set_file_info(
                     job_id,
-                    filename=ready_name,
-                    file_size=ready_path.stat().st_size,
-                    expires_at=expires_at,
+                    filename=artifact.filename,
+                    file_size=artifact.file_size,
+                    expires_at=artifact.expires_at,
                 )
                 completed_job = self._job_repo.set_status(job_id, DownloadStatus.COMPLETED)
                 self._publish(completed_job)
@@ -1009,7 +882,7 @@ class DownloadManager:
                 self._cancel_events.pop(job_id, None)
                 self._last_observed_at.pop(job_id, None)
                 self._release_job_owner(job_id)
-                logger.info("Download Job completed: %s", ready_name)
+                logger.info("Download Job completed: %s", artifact.filename)
             except asyncio.CancelledError:
                 if self._shutting_down:
                     logger.info("Download Job packaging cancelled during shutdown")
@@ -1019,11 +892,14 @@ class DownloadManager:
                 else:
                     logger.info("Download Job packaging cancelled during shutdown")
                     self._event_broker.close_job(job_id)
-                self._cleanup.remove_dir(job_id)
+                self._artifact_store.discard(job_id)
                 raise
             except Exception:
+                if cancel_event is not None and cancel_event.is_set():
+                    self._artifact_store.discard(job_id)
+                    return
                 logger.exception("Download Job packaging failed")
                 self._publish(self._job_repo.set_status(job_id, DownloadStatus.FAILED))
                 self._event_broker.close_job(job_id)
-                self._cleanup.remove_dir(job_id)
+                self._artifact_store.discard(job_id)
                 self._enter_tombstone(job_id)

@@ -30,6 +30,17 @@ def _test_settings(tmp_path: Path, **overrides: object) -> Settings:
     return Settings(_env_file=None, **base)  # type: ignore[arg-type]
 
 
+class _ManualClock:
+    def __init__(self, initial: float = 1000.0) -> None:
+        self._now = initial
+
+    def __call__(self) -> float:
+        return self._now
+
+    def advance(self, seconds: float) -> None:
+        self._now += seconds
+
+
 def _sample_track() -> TrackModel:
     return TrackModel(
         spotify_id=FOUNDATION_TRACK_ID,
@@ -125,9 +136,9 @@ async def test_lifespan_shutdown_cleans_active_job_dirs_and_tasks(
                     await asyncio.sleep(0.02)
                 assert started.is_set()
 
-                raw_dir = app.state.download_manager.get_job_dir(job_id)
-                assert raw_dir is not None
-                job_dir_path = Path(raw_dir)
+                temp_dirs = list((tmp_path / "tmp").glob("spotidex_*"))
+                assert len(temp_dirs) == 1
+                job_dir_path = temp_dirs[0]
                 assert job_dir_path.is_dir()
 
                 # Requesting file while in-progress returns structured 409 conflict
@@ -231,11 +242,18 @@ async def test_download_job_logs_correlate_request_id_and_job_id_and_expired_art
     prev_level = dm_logger.level
     dm_logger.setLevel(logging.INFO)
 
+    clock = _ManualClock()
     track = _sample_track()
     app = create_app(
-        settings=_test_settings(tmp_path, client_id="test-id", client_secret="test-secret"),
+        settings=_test_settings(
+            tmp_path,
+            client_id="test-id",
+            client_secret="test-secret",
+            artifact_ttl_seconds=300,
+        ),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
         track_downloader=make_stub_downloader(_instant_fake_download),
+        clock=clock,
     )
     try:
         async with app.router.lifespan_context(app):
@@ -258,8 +276,8 @@ async def test_download_job_logs_correlate_request_id_and_job_id_and_expired_art
                         break
                     await asyncio.sleep(0.02)
 
-                # Simulate expired artifact removal and check 410 structured response
-                manager.remove_job_dir(job_id)
+                # Advance monotonic clock past 5-minute TTL and check 410 structured response
+                clock.advance(300.0)
                 expired_res = await client.get(f"/download/{job_id}/file")
                 assert expired_res.status_code == 410
                 assert expired_res.json() == {
@@ -307,10 +325,11 @@ async def test_lifespan_shutdown_removes_completed_artifacts_and_cancels_timers(
                     break
                 await asyncio.sleep(0.02)
 
-            raw_dir = manager.get_job_dir(job_id)
-            assert raw_dir is not None
-            job_dir_path = Path(raw_dir)
+            temp_dirs = list((tmp_path / "tmp").glob("spotidex_*"))
+            assert len(temp_dirs) == 1
+            job_dir_path = temp_dirs[0]
             assert job_dir_path.is_dir()
+            assert len(app.state.artifact_store.active_timer_tasks()) == 1
 
     assert job_dir_path is not None
     assert not job_dir_path.exists()
