@@ -7,6 +7,7 @@ import {
   downloadPlaylist,
   downloadAlbum,
   getDownloadFileUrl,
+  getDownloadJob,
 } from "@/api/client";
 import { connectDownloadProgress } from "@/api/websocket";
 import { formatFileSize } from "@/lib/utils";
@@ -14,6 +15,8 @@ import type { DownloadJob } from "@/api/types";
 
 const EXPIRY_BUFFER_MS = 5_000;
 const REFRESH_TTL_MS = 295_000;
+const HTTP_POLL_INTERVAL_MS = 2_000;
+const MAX_HTTP_POLL_ERRORS = 3;
 
 function triggerNativeFileDownload(jobId: string, filename?: string | null) {
   const anchor = document.createElement("a");
@@ -75,55 +78,185 @@ export function useDownload() {
   useEffect(() => {
     if (!jobId) return;
 
-    return connectDownloadProgress(
-      jobId,
-      (updatedJob: DownloadJob) => {
-        if (
-          updatedJob.status === "completed" &&
-          downloadedJobIdRef.current !== jobId
-        ) {
-          downloadedJobIdRef.current = jobId;
-          setIsExpired(false);
+    let disposed = false;
+    let pollTimer: number | null = null;
+    let fallbackStarted = false;
+    let consecutivePollErrors = 0;
 
-          const parsedExpiry = updatedJob.expires_at
-            ? Date.parse(updatedJob.expires_at)
-            : Number.NaN;
-          setExpiryDeadlineMs(
-            Number.isFinite(parsedExpiry)
-              ? parsedExpiry - EXPIRY_BUFFER_MS
-              : Date.now() + REFRESH_TTL_MS,
+    const clearPollTimer = () => {
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    const handleExpiredCompletedJob = (completedJob: DownloadJob) => {
+      downloadedJobIdRef.current = jobId;
+      setIsExpired(true);
+      setExpiryDeadlineMs(null);
+      setJob(completedJob);
+      toast.error(
+        "Your download expired before it could be saved. Tap to prepare a fresh copy.",
+      );
+    };
+
+    const applyJobSnapshot = (updatedJob: DownloadJob) => {
+      if (
+        updatedJob.status === "completed" &&
+        downloadedJobIdRef.current !== jobId
+      ) {
+        downloadedJobIdRef.current = jobId;
+        setIsExpired(false);
+
+        const parsedExpiry = updatedJob.expires_at
+          ? Date.parse(updatedJob.expires_at)
+          : Number.NaN;
+        setExpiryDeadlineMs(
+          Number.isFinite(parsedExpiry)
+            ? parsedExpiry - EXPIRY_BUFFER_MS
+            : Date.now() + REFRESH_TTL_MS,
+        );
+
+        triggerNativeFileDownload(jobId, updatedJob.filename);
+
+        const sizeLabel = formatFileSize(updatedJob.file_size);
+        const kindLabel = updatedJob.type === "track" ? "MP3" : "ZIP";
+        if (updatedJob.failed > 0 && updatedJob.completed > 0) {
+          toast.success(
+            `${kindLabel} ready (${updatedJob.completed}/${updatedJob.total} tracks) — download started`,
           );
+        } else {
+          toast.success(
+            sizeLabel
+              ? `${kindLabel} ready (${sizeLabel}) — download started`
+              : `${kindLabel} ready — download started`,
+          );
+        }
+      } else if (
+        updatedJob.status === "cancelled" &&
+        cancelledJobIdRef.current !== jobId
+      ) {
+        cancelledJobIdRef.current = jobId;
+        setIsExpired(false);
+        setExpiryDeadlineMs(null);
+        toast.info("Download cancelled.");
+      }
+      setJob(updatedJob);
+    };
 
-          triggerNativeFileDownload(jobId, updatedJob.filename);
+    const isArtifactExpiredOnServer = async (
+      completedJob: DownloadJob,
+      closeCode?: number,
+    ): Promise<boolean> => {
+      if (closeCode === 4004) {
+        return true;
+      }
+      const parsedExpiry = completedJob.expires_at
+        ? Date.parse(completedJob.expires_at)
+        : Number.NaN;
+      if (Number.isFinite(parsedExpiry) && parsedExpiry <= Date.now()) {
+        return true;
+      }
+      try {
+        const headRes = await fetch(getDownloadFileUrl(jobId), {
+          method: "HEAD",
+        });
+        if (headRes.status === 410 || headRes.status === 404) {
+          return true;
+        }
+      } catch {
+        // Ignore transient HEAD network error and fall through to manual-save state.
+      }
+      return false;
+    };
 
-          const sizeLabel = formatFileSize(updatedJob.file_size);
-          const kindLabel = updatedJob.type === "track" ? "MP3" : "ZIP";
-          if (updatedJob.failed > 0 && updatedJob.completed > 0) {
-            toast.success(
-              `${kindLabel} ready (${updatedJob.completed}/${updatedJob.total} tracks) — download started`,
-            );
+    const pollStatusFallback = async (initialCloseCode?: number) => {
+      if (disposed) return;
+
+      try {
+        const latestJob = await getDownloadJob(jobId);
+        if (disposed) return;
+        consecutivePollErrors = 0;
+
+        if (latestJob.status === "completed") {
+          const expired = await isArtifactExpiredOnServer(
+            latestJob,
+            initialCloseCode,
+          );
+          if (disposed) return;
+          if (expired) {
+            handleExpiredCompletedJob(latestJob);
           } else {
-            toast.success(
-              sizeLabel
-                ? `${kindLabel} ready (${sizeLabel}) — download started`
-                : `${kindLabel} ready — download started`,
-            );
+            applyJobSnapshot(latestJob);
           }
-        } else if (
-          updatedJob.status === "cancelled" &&
-          cancelledJobIdRef.current !== jobId
+          return;
+        }
+
+        if (latestJob.status === "failed" || latestJob.status === "cancelled") {
+          applyJobSnapshot(latestJob);
+          return;
+        }
+
+        setJob(latestJob);
+        clearPollTimer();
+        pollTimer = window.setTimeout(() => {
+          void pollStatusFallback();
+        }, HTTP_POLL_INTERVAL_MS);
+      } catch (error) {
+        if (disposed) return;
+
+        if (
+          error instanceof ApiError &&
+          (error.status === 404 || error.status === 410)
         ) {
-          cancelledJobIdRef.current = jobId;
           setIsExpired(false);
           setExpiryDeadlineMs(null);
-          toast.info("Download cancelled.");
+          setJob(null);
+          setJobId(null);
+          toast.error(
+            error.status === 410
+              ? "Your download link expired. Please start again."
+              : "Download session expired or was not found. Please try again.",
+          );
+          return;
         }
-        setJob(updatedJob);
+
+        consecutivePollErrors += 1;
+        if (consecutivePollErrors < MAX_HTTP_POLL_ERRORS) {
+          clearPollTimer();
+          pollTimer = window.setTimeout(() => {
+            void pollStatusFallback();
+          }, HTTP_POLL_INTERVAL_MS);
+          return;
+        }
+
+        setExpiryDeadlineMs(null);
+        setJob(null);
+        setJobId(null);
+        toast.error(
+          "Connection interrupted while preparing your download. Please try again.",
+        );
+      }
+    };
+
+    const disconnectWs = connectDownloadProgress(
+      jobId,
+      (updatedJob: DownloadJob) => {
+        if (disposed) return;
+        applyJobSnapshot(updatedJob);
       },
-      () => {
-        toast.error("Connection interrupted while preparing your download.");
+      (closeCode?: number) => {
+        if (disposed || fallbackStarted) return;
+        fallbackStarted = true;
+        void pollStatusFallback(closeCode);
       },
     );
+
+    return () => {
+      disposed = true;
+      clearPollTimer();
+      disconnectWs();
+    };
   }, [jobId]);
 
   useEffect(() => {

@@ -1,13 +1,26 @@
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import type { TrackModel } from "@/api/types";
+
+export function dedupeTracksById(tracks: TrackModel[]): TrackModel[] {
+  const seen = new Set<string>();
+  const unique: TrackModel[] = [];
+  for (const track of tracks) {
+    if (!seen.has(track.spotify_id)) {
+      seen.add(track.spotify_id);
+      unique.push(track);
+    }
+  }
+  return unique;
+}
 
 export function useTrackSelection(ids: string[]) {
-  const uniqueIds = Array.from(new Set(ids));
+  const uniqueIds = useMemo(() => Array.from(new Set(ids)), [ids]);
 
   const [selectedIds, setSelectedIds] = useState(
     () => new Set(uniqueIds),
   );
 
-  function toggle(id: string) {
+  const toggle = useCallback((id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
 
@@ -19,21 +32,25 @@ export function useTrackSelection(ids: string[]) {
 
       return next;
     });
-  }
+  }, []);
 
-  function toggleAll() {
-    setSelectedIds((prev) => {
-      const next =
-        prev.size === uniqueIds.length ? new Set<string>() : new Set(uniqueIds);
+  const toggleAll = useCallback(() => {
+    setSelectedIds((prev) =>
+      prev.size === uniqueIds.length ? new Set<string>() : new Set(uniqueIds),
+    );
+  }, [uniqueIds]);
 
-      return next;
-    });
-  }
+  const selectedTrackIds = useMemo(
+    () => uniqueIds.filter((id) => selectedIds.has(id)),
+    [uniqueIds, selectedIds],
+  );
 
   return {
     selectedIds,
-    selectedCount: selectedIds.size,
-    isAllSelected: uniqueIds.length > 0 && selectedIds.size === uniqueIds.length,
+    selectedTrackIds,
+    selectedCount: selectedTrackIds.length,
+    isAllSelected:
+      uniqueIds.length > 0 && selectedTrackIds.length === uniqueIds.length,
     toggle,
     toggleAll,
   };

@@ -5,7 +5,6 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger(__name__)
@@ -26,12 +25,6 @@ _STATUS_CODE_TO_ERROR_CODE: dict[int, str] = {
     503: "service_unavailable",
     504: "upstream_timeout",
 }
-
-
-class ErrorEnvelope(BaseModel):
-    detail: str
-    code: str
-    retry_after: int | None = None
 
 
 class AppError(Exception):

@@ -24,7 +24,7 @@ from app.services.download_manager import DownloadManager
 from app.services.downloader import _sanitize_filename_part
 from app.services.event_broker import EventBroker, InMemoryEventBroker
 from app.services.job_store import InMemoryJobRepository, JobRepository
-from tests.conftest import make_mock_spotify_transport
+from tests.conftest import make_mock_spotify_transport, make_stub_downloader
 
 TRACK_ID_0 = "TrackZero0000000000000"
 TRACK_ID_1 = "TrackOne00000000000001"
@@ -107,7 +107,9 @@ def test_job_repository_protocol_tombstone_and_bounded_eviction() -> None:
     assert repo.active_job_count() == 0
 
     # Tombstoning compacts track payload and retains metadata until TTL expires
+    assert repo.is_tombstoned(created.job_id) is False
     assert repo.tombstone(created.job_id, ttl_seconds=60.0) is True
+    assert repo.is_tombstoned(created.job_id) is True
     tombstone_view = repo.get(created.job_id)
     assert tombstone_view is not None
     assert tombstone_view.status == DownloadStatus.COMPLETED
@@ -116,6 +118,7 @@ def test_job_repository_protocol_tombstone_and_bounded_eviction() -> None:
 
     # Once tombstone TTL expires, job is evicted completely from RAM
     clock.advance(60.0)
+    assert repo.is_tombstoned(created.job_id) is False
     assert repo.get(created.job_id) is None
     assert repo.stored_job_count() == 0
 
@@ -190,7 +193,6 @@ def test_websocket_unknown_job_accepts_before_closing_with_4004(tmp_path: Path) 
 
 def test_websocket_mid_download_reconnect_receives_immediate_snapshot_and_live_updates(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     reached_midpoint = threading.Event()
     release_download = threading.Event()
@@ -206,11 +208,11 @@ def test_websocket_mid_download_reconnect_receives_immediate_snapshot_and_live_u
         on_progress(97.0)
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _pausing_download)
     track = _sample_track()
     app = create_app(
         settings=_offline_settings(tmp_path),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_pausing_download),
     )
 
     with TestClient(app) as client:
@@ -268,7 +270,6 @@ def test_websocket_mid_download_reconnect_receives_immediate_snapshot_and_live_u
 
 def test_websocket_fans_out_updates_to_multiple_concurrent_subscribers(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     started = threading.Event()
     release = threading.Event()
@@ -283,8 +284,6 @@ def test_websocket_fans_out_updates_to_multiple_concurrent_subscribers(
         release.wait(timeout=5.0)
         on_progress(97.0)
         _write_fake_mp3(track, output_dir)
-
-    monkeypatch.setattr("app.services.download_manager.download_track", _pausing_download)
 
     playlist = PlaylistModel(
         spotify_id=PLAYLIST_ID_FANOUT,
@@ -301,6 +300,7 @@ def test_websocket_fans_out_updates_to_multiple_concurrent_subscribers(
     app = create_app(
         settings=_offline_settings(tmp_path),
         spotify_transport=make_mock_spotify_transport(playlists=[playlist]),
+        track_downloader=make_stub_downloader(_pausing_download),
     )
 
     with TestClient(app) as client:
@@ -353,7 +353,6 @@ def test_websocket_fans_out_updates_to_multiple_concurrent_subscribers(
 
 def test_websocket_sends_periodic_ping_heartbeats_and_responds_to_client_ping(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     started = threading.Event()
     release = threading.Event()
@@ -367,11 +366,11 @@ def test_websocket_sends_periodic_ping_heartbeats_and_responds_to_client_ping(
         release.wait(timeout=5.0)
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _pausing_download)
     track = _sample_track()
     app = create_app(
         settings=_offline_settings(tmp_path, ws_heartbeat_interval_seconds=0.05),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_pausing_download),
     )
 
     with TestClient(app) as client:
@@ -423,7 +422,6 @@ def test_websocket_sends_periodic_ping_heartbeats_and_responds_to_client_ping(
 
 async def test_http_status_fallback_returns_snapshots_and_structured_404(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     reached_midpoint = threading.Event()
     release = threading.Event()
@@ -439,11 +437,11 @@ async def test_http_status_fallback_returns_snapshots_and_structured_404(
         on_progress(97.0)
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _pausing_download)
     track = _sample_track()
     app = create_app(
         settings=_offline_settings(tmp_path),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_pausing_download),
     )
 
     try:
@@ -506,7 +504,6 @@ async def test_http_status_fallback_returns_snapshots_and_structured_404(
 
 def test_delete_cancels_in_flight_job_notifies_subscribers_and_stops_remaining_tracks(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     started_tracks: list[str] = []
     first_started = threading.Event()
@@ -529,8 +526,6 @@ def test_delete_cancels_in_flight_job_notifies_subscribers_and_stops_remaining_t
         finally:
             first_exited.set()
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _gated_download)
-
     playlist = PlaylistModel(
         spotify_id=PLAYLIST_ID_CANCEL,
         name="Cancel Playlist",
@@ -549,6 +544,7 @@ def test_delete_cancels_in_flight_job_notifies_subscribers_and_stops_remaining_t
     app = create_app(
         settings=_offline_settings(tmp_path, max_per_job_concurrent_tracks=1),
         spotify_transport=make_mock_spotify_transport(playlists=[playlist]),
+        track_downloader=make_stub_downloader(_gated_download),
     )
     with TestClient(app) as client:
         try:
@@ -619,7 +615,6 @@ def test_delete_cancels_in_flight_job_notifies_subscribers_and_stops_remaining_t
 
 async def test_delete_unknown_and_completed_job_returns_404_and_409(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def _instant_download(
         track: TrackModel,
@@ -629,11 +624,11 @@ async def test_delete_unknown_and_completed_job_returns_404_and_409(
         on_progress(97.0)
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _instant_download)
     track = _sample_track()
     app = create_app(
         settings=_offline_settings(tmp_path),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_instant_download),
     )
 
     async with app.router.lifespan_context(app):
@@ -667,7 +662,6 @@ async def test_delete_unknown_and_completed_job_returns_404_and_409(
 
 def test_completed_job_tombstone_returns_410_then_fully_evicts_from_ram(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def _instant_download(
         track: TrackModel,
@@ -677,8 +671,6 @@ def test_completed_job_tombstone_returns_410_then_fully_evicts_from_ram(
         on_progress(97.0)
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _instant_download)
-
     repo = InMemoryJobRepository()
     broker = InMemoryEventBroker()
     cleanup = CleanupManager(temp_dir=tmp_path / "tmp", artifact_ttl_seconds=0.05)
@@ -687,6 +679,7 @@ def test_completed_job_tombstone_returns_410_then_fully_evicts_from_ram(
         event_broker=broker,
         cleanup=cleanup,
         tombstone_ttl_seconds=0.25,
+        track_downloader=make_stub_downloader(_instant_download),
     )
     track = _sample_track()
     app = create_app(
@@ -720,13 +713,21 @@ def test_completed_job_tombstone_returns_410_then_fully_evicts_from_ram(
             time.sleep(0.01)
         assert manager.get_job_dir(job_id) is None
 
-        # During tombstone window: /file returns 410 Gone, status returns compacted tombstone
+        # During tombstone window: GET/HEAD /file return 410 Gone, WS closes 4004
         expired_file = client.get(f"/download/{job_id}/file")
         assert expired_file.status_code == 410
         assert expired_file.json() == {
             "detail": "Artifact expired",
             "code": "artifact_expired",
         }
+        assert client.head(f"/download/{job_id}/file").status_code == 410
+
+        with (
+            client.websocket_connect(f"/download/{job_id}/status") as ws,
+            pytest.raises(WebSocketDisconnect) as expired_ws_exc,
+        ):
+            ws.receive_json()
+        assert expired_ws_exc.value.code == 4004
 
         tombstone_status = client.get(f"/download/{job_id}")
         assert tombstone_status.status_code == 200
@@ -754,25 +755,13 @@ def test_completed_job_tombstone_returns_410_then_fully_evicts_from_ram(
 
 def test_failed_and_cancelled_jobs_retain_tombstone_then_evict_from_ram(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = _ManualClock()
     repo = InMemoryJobRepository(clock=clock)
     broker = InMemoryEventBroker()
     cleanup = CleanupManager(temp_dir=tmp_path / "tmp", artifact_ttl_seconds=300)
-    manager = DownloadManager(
-        job_repository=repo,
-        event_broker=broker,
-        cleanup=cleanup,
-        tombstone_ttl_seconds=300.0,
-    )
     fail_track = _sample_track(FAIL_TRACK_ID, "Failing Track")
     cancel_track = _sample_track(CANCEL_TRACK_ID, "Cancelling Track")
-    app = create_app(
-        settings=_offline_settings(tmp_path),
-        download_manager=manager,
-        spotify_transport=make_mock_spotify_transport(tracks=[fail_track, cancel_track]),
-    )
 
     started_cancel = threading.Event()
     release_cancel = threading.Event()
@@ -787,7 +776,18 @@ def test_failed_and_cancelled_jobs_retain_tombstone_then_evict_from_ram(
         started_cancel.set()
         release_cancel.wait(timeout=5.0)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _mode_download)
+    manager = DownloadManager(
+        job_repository=repo,
+        event_broker=broker,
+        cleanup=cleanup,
+        tombstone_ttl_seconds=300.0,
+        track_downloader=make_stub_downloader(_mode_download),
+    )
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        download_manager=manager,
+        spotify_transport=make_mock_spotify_transport(tracks=[fail_track, cancel_track]),
+    )
 
     with TestClient(app) as client:
         try:
@@ -808,9 +808,20 @@ def test_failed_and_cancelled_jobs_retain_tombstone_then_evict_from_ram(
 
             fail_status = client.get(f"/download/{fail_job_id}")
             assert fail_status.status_code == 200
-            assert fail_status.json()["status"] == "failed"
-            assert fail_status.json()["tracks"] == []
+            fail_payload = fail_status.json()
+            assert fail_payload["status"] == "failed"
+            assert len(fail_payload["tracks"]) == 1
+            assert fail_payload["tracks"][0]["spotify_id"] == fail_track.spotify_id
+            assert fail_payload["tracks"][0]["status"] == "failed"
+            assert fail_payload["tracks"][0]["error"] == "Audio download failed"
             assert client.get(f"/download/{fail_job_id}/file").status_code == 409
+
+            # WS reconnect on a failed job during tombstone window also recovers per-track errors
+            with client.websocket_connect(f"/download/{fail_job_id}/status") as fail_ws:
+                ws_fail_snapshot = fail_ws.receive_json()
+                assert ws_fail_snapshot["status"] == "failed"
+                assert len(ws_fail_snapshot["tracks"]) == 1
+                assert ws_fail_snapshot["tracks"][0]["error"] == "Audio download failed"
 
             # 2. Cancelled job enters tombstone window immediately upon DELETE
             cancel_post = client.post(
@@ -853,7 +864,6 @@ def test_failed_and_cancelled_jobs_retain_tombstone_then_evict_from_ram(
 
 def test_websocket_enforces_bounded_subscriber_cap_with_1013(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     started = threading.Event()
     release = threading.Event()
@@ -867,13 +877,13 @@ def test_websocket_enforces_bounded_subscriber_cap_with_1013(
         release.wait(timeout=5.0)
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _pausing_download)
     broker = InMemoryEventBroker(max_subscribers_per_job=1)
     track = _sample_track()
     app = create_app(
         settings=_offline_settings(tmp_path),
         event_broker=broker,
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_pausing_download),
     )
 
     with TestClient(app) as client:

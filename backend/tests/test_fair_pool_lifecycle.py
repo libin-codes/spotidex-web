@@ -19,7 +19,7 @@ from app.models import (
 )
 from app.services.downloader import _sanitize_filename_part
 from app.services.job_store import InMemoryJobRepository
-from tests.conftest import make_mock_spotify_transport
+from tests.conftest import make_mock_spotify_transport, make_stub_downloader
 
 
 def _offline_settings(tmp_path: Path, **overrides: object) -> Settings:
@@ -161,7 +161,6 @@ def test_overall_progress_accounts_smoothly_for_completed_and_failed_tracks(
 
 async def test_global_active_job_cap_returns_503_with_retry_after_and_recovers_after_completion(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gate_track_1 = threading.Event()
     gate_track_2 = threading.Event()
@@ -188,8 +187,6 @@ async def test_global_active_job_cap_returns_503_with_retry_after_and_recovers_a
             gate_track_2.wait(timeout=5.0)
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _gated_download)
-
     app = create_app(
         settings=_offline_settings(tmp_path, max_active_jobs=2, max_active_jobs_per_ip=2),
         spotify_transport=make_mock_spotify_transport(
@@ -197,6 +194,7 @@ async def test_global_active_job_cap_returns_503_with_retry_after_and_recovers_a
             playlists=[playlist],
             albums=[album],
         ),
+        track_downloader=make_stub_downloader(_gated_download),
     )
 
     try:
@@ -248,7 +246,6 @@ async def test_global_active_job_cap_returns_503_with_retry_after_and_recovers_a
 
 async def test_global_and_per_job_concurrency_caps_are_enforced_across_concurrent_jobs(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     lock = threading.Lock()
     active_global = 0
@@ -290,8 +287,6 @@ async def test_global_and_per_job_concurrency_caps_are_enforced_across_concurren
                 active_global -= 1
                 active_by_group[group] -= 1
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _measured_download)
-
     app = create_app(
         settings=_offline_settings(
             tmp_path,
@@ -301,6 +296,7 @@ async def test_global_and_per_job_concurrency_caps_are_enforced_across_concurren
             max_active_jobs_per_ip=10,
         ),
         spotify_transport=make_mock_spotify_transport(tracks=all_tracks, playlists=playlists),
+        track_downloader=make_stub_downloader(_measured_download),
     )
 
     async with (
@@ -330,7 +326,6 @@ async def test_global_and_per_job_concurrency_caps_are_enforced_across_concurren
 
 async def test_single_track_job_makes_prompt_progress_alongside_saturated_large_playlists(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     playlist_a_tracks = [_make_track(100 + i, name=f"A Track {i}") for i in range(8)]
     playlist_b_tracks = [_make_track(200 + i, name=f"B Track {i}") for i in range(8)]
@@ -372,8 +367,6 @@ async def test_single_track_job_makes_prompt_progress_alongside_saturated_large_
             release_all_playlists.wait(timeout=5.0)
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _fairness_download)
-
     app = create_app(
         settings=_offline_settings(
             tmp_path,
@@ -386,6 +379,7 @@ async def test_single_track_job_makes_prompt_progress_alongside_saturated_large_
             tracks=[*playlist_a_tracks, *playlist_b_tracks, single_track],
             playlists=[playlist_a, playlist_b],
         ),
+        track_downloader=make_stub_downloader(_fairness_download),
     )
 
     try:
@@ -450,7 +444,6 @@ async def test_single_track_job_makes_prompt_progress_alongside_saturated_large_
 
 async def test_retry_backoff_releases_global_worker_slot_for_other_jobs(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services.cleanup import CleanupManager
     from app.services.download_manager import DownloadManager
@@ -478,8 +471,6 @@ async def test_retry_backoff_releases_global_worker_slot_for_other_jobs(
         on_progress(97.0)
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _fake_download)
-
     settings = _offline_settings(
         tmp_path,
         max_global_concurrent_tracks=1,
@@ -489,6 +480,7 @@ async def test_retry_backoff_releases_global_worker_slot_for_other_jobs(
         cleanup=CleanupManager(temp_dir=tmp_path / "tmp"),
         settings=settings,
         sleep_fn=_gated_sleep,
+        track_downloader=make_stub_downloader(_fake_download),
     )
     app = create_app(
         settings=settings,
@@ -545,7 +537,6 @@ class _ManualClock:
 
 async def test_abandoned_in_progress_job_auto_cancels_after_grace_window_and_cleans_temp_dir(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = _ManualClock()
     started_tracks: list[str] = []
@@ -572,8 +563,6 @@ async def test_abandoned_in_progress_job_auto_cancels_after_grace_window_and_cle
         finally:
             first_exited.set()
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _gated_download)
-
     app = create_app(
         settings=_offline_settings(
             tmp_path,
@@ -581,6 +570,7 @@ async def test_abandoned_in_progress_job_auto_cancels_after_grace_window_and_cle
             abandonment_grace_seconds=120,
         ),
         spotify_transport=make_mock_spotify_transport(tracks=tracks, playlists=[playlist]),
+        track_downloader=make_stub_downloader(_gated_download),
         clock=clock,
     )
 
@@ -649,7 +639,6 @@ async def test_abandoned_in_progress_job_auto_cancels_after_grace_window_and_cle
 
 def test_http_polls_and_websocket_observers_prevent_abandonment_and_completed_jobs_unaffected(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import time as time_mod
 
@@ -677,8 +666,6 @@ def test_http_polls_and_websocket_observers_prevent_abandonment_and_completed_jo
             return
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _mode_download)
-
     app = create_app(
         settings=_offline_settings(
             tmp_path,
@@ -686,6 +673,7 @@ def test_http_polls_and_websocket_observers_prevent_abandonment_and_completed_jo
             artifact_ttl_seconds=300,
         ),
         spotify_transport=make_mock_spotify_transport(tracks=[in_flight_track, quick_track]),
+        track_downloader=make_stub_downloader(_mode_download),
         clock=clock,
     )
 
@@ -765,7 +753,6 @@ def test_http_polls_and_websocket_observers_prevent_abandonment_and_completed_jo
 
 async def test_graceful_shutdown_cancels_all_tracked_background_tasks_and_sweeps_temp_dirs(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     temp_root = tmp_path / "tmp"
     temp_root.mkdir(parents=True)
@@ -799,8 +786,6 @@ async def test_graceful_shutdown_cancels_all_tracked_background_tasks_and_sweeps
         except OSError:
             pass
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _mode_download)
-
     app = create_app(
         settings=_offline_settings(
             tmp_path,
@@ -813,6 +798,7 @@ async def test_graceful_shutdown_cancels_all_tracked_background_tasks_and_sweeps
             tracks=[quick_track, *slow_tracks],
             playlists=[slow_playlist],
         ),
+        track_downloader=make_stub_downloader(_mode_download),
     )
 
     tracked_tasks: list[asyncio.Task[object]] = []
@@ -872,7 +858,6 @@ async def test_graceful_shutdown_cancels_all_tracked_background_tasks_and_sweeps
 
 async def test_collection_zip_disambiguates_duplicate_sanitized_filenames_deterministically(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import io
     import zipfile
@@ -902,8 +887,6 @@ async def test_collection_zip_disambiguates_duplicate_sanitized_filenames_determ
         if track.spotify_id == tracks[2].spotify_id:
             track_2_done.set()
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _out_of_order_download)
-
     app = create_app(
         settings=_offline_settings(
             tmp_path,
@@ -911,6 +894,7 @@ async def test_collection_zip_disambiguates_duplicate_sanitized_filenames_determ
             max_per_job_concurrent_tracks=4,
         ),
         spotify_transport=make_mock_spotify_transport(tracks=tracks, playlists=[playlist]),
+        track_downloader=make_stub_downloader(_out_of_order_download),
     )
 
     try:
@@ -955,7 +939,6 @@ async def test_collection_zip_disambiguates_duplicate_sanitized_filenames_determ
 
 async def test_partial_failure_collection_progresses_smoothly_and_still_produces_zip_artifact(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import io
     import zipfile
@@ -977,11 +960,10 @@ async def test_partial_failure_collection_progresses_smoothly_and_still_produces
         on_progress(97.0)
         _write_fake_mp3(track, output_dir, payload=b"ID3-SURVIVOR")
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _partial_fail_download)
-
     app = create_app(
         settings=_offline_settings(tmp_path, max_per_job_concurrent_tracks=1),
         spotify_transport=make_mock_spotify_transport(tracks=tracks, playlists=[playlist]),
+        track_downloader=make_stub_downloader(_partial_fail_download),
     )
 
     async with (
@@ -1016,7 +998,6 @@ async def test_partial_failure_collection_progresses_smoothly_and_still_produces
 
 async def test_head_is_strictly_read_only_while_get_refreshes_artifact_ttl(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services.cleanup import CleanupManager
     from app.services.download_manager import DownloadManager
@@ -1043,14 +1024,13 @@ async def test_head_is_strictly_read_only_while_get_refreshes_artifact_ttl(
             return
         _write_fake_mp3(track, output_dir, payload=b"ID3" + b"X" * 2048)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _download)
-
     settings = _offline_settings(tmp_path)
     cleanup = CleanupManager(temp_dir=tmp_path / "tmp", artifact_ttl_seconds=0.14)
     manager = DownloadManager(
         cleanup=cleanup,
         settings=settings,
         tombstone_ttl_seconds=30.0,
+        track_downloader=make_stub_downloader(_download),
     )
     app = create_app(
         settings=settings,
@@ -1183,7 +1163,6 @@ async def _run_pausing_asgi_file_get(
 
 async def test_mid_stream_transfer_refcounting_defers_cleanup_until_all_streams_end_or_disconnect(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services.cleanup import CleanupManager
     from app.services.download_manager import DownloadManager
@@ -1201,14 +1180,13 @@ async def test_mid_stream_transfer_refcounting_defers_cleanup_until_all_streams_
         on_progress(97.0)
         _write_fake_mp3(track, output_dir, payload=large_payload)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _large_download)
-
     settings = _offline_settings(tmp_path)
     cleanup = CleanupManager(temp_dir=tmp_path / "tmp", artifact_ttl_seconds=0.06)
     manager = DownloadManager(
         cleanup=cleanup,
         settings=settings,
         tombstone_ttl_seconds=30.0,
+        track_downloader=make_stub_downloader(_large_download),
     )
     app = create_app(
         settings=settings,
@@ -1314,7 +1292,6 @@ async def test_mid_stream_transfer_refcounting_defers_cleanup_until_all_streams_
 
 async def test_single_slot_pool_interleaves_competing_playlists_and_prioritizes_new_single_track(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     playlist_a_tracks = [_make_track(960 + i, name=f"A-{i}") for i in range(4)]
     playlist_b_tracks = [_make_track(970 + i, name=f"B-{i}") for i in range(4)]
@@ -1342,8 +1319,6 @@ async def test_single_slot_pool_interleaves_competing_playlists_and_prioritizes_
         on_progress(97.0)
         _write_fake_mp3(track, output_dir)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _ordered_download)
-
     app = create_app(
         settings=_offline_settings(
             tmp_path,
@@ -1355,6 +1330,7 @@ async def test_single_slot_pool_interleaves_competing_playlists_and_prioritizes_
             tracks=[*playlist_a_tracks, *playlist_b_tracks, single_track],
             playlists=[playlist_a, playlist_b],
         ),
+        track_downloader=make_stub_downloader(_ordered_download),
     )
 
     try:

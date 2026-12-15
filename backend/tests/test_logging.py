@@ -1,6 +1,10 @@
+import asyncio
 import io
 import json
 import logging
+import subprocess
+from pathlib import Path
+from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI
@@ -16,7 +20,12 @@ from app.logging import (
     log_context,
     reset_job_id,
 )
+from app.main import create_app
 from app.middleware import RequestContextMiddleware
+from app.models import TrackModel
+from app.services.downloader import TrackDownloader
+from app.services.source_matcher import SourceMatcher
+from tests.conftest import make_mock_spotify_transport
 
 
 def _capture_logger(formatter: logging.Formatter) -> tuple[logging.Logger, io.StringIO]:
@@ -176,3 +185,140 @@ async def test_unhandled_error_preserves_request_id_header_and_log_correlation()
     finally:
         error_logger.removeHandler(handler)
         error_logger.setLevel(prev_level)
+
+
+def _write_silent_mp3(path: Path) -> None:
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=mono",
+            "-t",
+            "0.1",
+            "-q:a",
+            "9",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
+async def test_worker_pool_and_downloader_preserve_request_id_and_job_id_log_context(
+    tmp_path: Path,
+) -> None:
+    worker_logger, stream = _capture_logger(JsonFormatter())
+    downloader_logger = logging.getLogger("app.services.downloader")
+    downloader_handler = logging.StreamHandler(stream)
+    downloader_handler.setFormatter(JsonFormatter())
+    downloader_handler.addFilter(ContextFilter())
+    downloader_logger.addHandler(downloader_handler)
+
+    track_1 = TrackModel(
+        spotify_id="CtxTrackOne00000000001",
+        name="Context Track One",
+        cover_url="https://i.scdn.co/image/missing1",
+        artists=["Artist One"],
+        album_name="Album One",
+        year="2026",
+        duration_seconds=180,
+    )
+    track_2 = TrackModel(
+        spotify_id="CtxTrackTwo00000000002",
+        name="Context Track Two",
+        cover_url="https://i.scdn.co/image/missing2",
+        artists=["Artist Two"],
+        album_name="Album Two",
+        year="2026",
+        duration_seconds=180,
+    )
+
+    def _search(
+        query: str,
+        _search_filter: Literal["songs", "videos"],
+        _limit: int,
+    ) -> list[dict[str, Any]]:
+        worker_logger.info("source_matcher_lookup:%s", query)
+        return [
+            {
+                "videoId": "ctxVid12345",
+                "title": query,
+                "artists": [{"name": "Artist One" if "One" in query else "Artist Two"}],
+                "duration_seconds": 180,
+            }
+        ]
+
+    def _ytdlp(_url: str, ydl_opts: dict[str, Any]) -> None:
+        worker_logger.info("ytdlp_running")
+        work_dir = Path(str(ydl_opts["outtmpl"])).parent
+        _write_silent_mp3(work_dir / "audio.mp3")
+
+    async def _cover_art_503(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, content=b"unavailable")
+
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        client_id="test-id",
+        client_secret="test-secret",
+        temp_dir=tmp_path / "tmp",
+        cache_db_path=tmp_path / "cache" / "cache.sqlite3",
+    )
+    downloader = TrackDownloader(
+        source_matcher=SourceMatcher(search_fn=_search),
+        cover_art_transport=httpx.MockTransport(_cover_art_503),
+        ytdlp_runner=_ytdlp,
+        settings=settings,
+    )
+    app = create_app(
+        settings=settings,
+        spotify_transport=make_mock_spotify_transport(tracks=[track_1, track_2]),
+        track_downloader=downloader,
+    )
+
+    try:
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                res1 = await client.post(
+                    "/download/track",
+                    json={"spotify_id": track_1.spotify_id},
+                    headers={"X-Request-ID": "req-worker-1"},
+                )
+                assert res1.status_code == 200
+                job_id_1 = res1.json()["job_id"]
+
+                res2 = await client.post(
+                    "/download/track",
+                    json={"spotify_id": track_2.spotify_id},
+                    headers={"X-Request-ID": "req-worker-2"},
+                )
+                assert res2.status_code == 200
+                job_id_2 = res2.json()["job_id"]
+
+                for jid in (job_id_1, job_id_2):
+                    for _ in range(100):
+                        status_res = await client.get(f"/download/{jid}")
+                        if status_res.json()["status"] == "completed":
+                            break
+                        await asyncio.sleep(0.02)
+                    assert (await client.get(f"/download/{jid}")).json()["status"] == "completed"
+    finally:
+        await downloader.close()
+        downloader_logger.removeHandler(downloader_handler)
+
+    records = [json.loads(line) for line in stream.getvalue().strip().splitlines()]
+    matcher_logs = [r for r in records if r["message"].startswith("source_matcher_lookup:")]
+    ytdlp_logs = [r for r in records if r["message"] == "ytdlp_running"]
+    cover_logs = [r for r in records if "Cover art fetch returned HTTP 503" in r["message"]]
+
+    assert len(matcher_logs) == 2
+    assert len(ytdlp_logs) == 2
+    assert len(cover_logs) == 2
+
+    expected_pairs = {("req-worker-1", job_id_1), ("req-worker-2", job_id_2)}
+    assert {(r["request_id"], r.get("job_id")) for r in matcher_logs} == expected_pairs
+    assert {(r["request_id"], r.get("job_id")) for r in ytdlp_logs} == expected_pairs
+    assert {(r["request_id"], r.get("job_id")) for r in cover_logs} == expected_pairs

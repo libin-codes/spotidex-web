@@ -13,7 +13,7 @@ from app.security import normalize_origin
 _ALLOWED_CBR_BITRATES = frozenset({"96", "128", "160", "192", "256", "320"})
 _VBR_BITRATE_RE = re.compile(r"^[vV]([0-9])$")
 _ALLOWED_PROXY_SCHEMES = frozenset({"http", "https", "socks4", "socks5", "socks5h"})
-_DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+_DEFAULT_DEV_CORS_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
 
 
 def _default_cache_db_path() -> Path:
@@ -77,9 +77,7 @@ class Settings(BaseSettings):
     audio_bitrate: str = "192"
 
     # Public abuse protection & proxy settings
-    cors_origins: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: list(_DEFAULT_CORS_ORIGINS)
-    )
+    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
     trusted_proxy_hops: int = Field(default=0, ge=0, le=10)
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
     rate_limit_search_per_window: int = Field(default=30, ge=1, le=10000)
@@ -173,8 +171,8 @@ class Settings(BaseSettings):
                 raw_items = parsed
             else:
                 raw_items = [part.strip() for part in stripped.split(",") if part.strip()]
-        elif isinstance(value, list):
-            raw_items = value
+        elif isinstance(value, (list, tuple)):
+            raw_items = list(value)
         else:
             raise ValueError("CORS_ORIGINS must be a list or comma-separated string of origins")
 
@@ -196,6 +194,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_cross_field_bounds(self) -> Settings:
+        if "cors_origins" not in self.model_fields_set and self.app_env != "production":
+            self.cors_origins = list(_DEFAULT_DEV_CORS_ORIGINS)
         if self.max_per_job_concurrent_tracks > self.max_global_concurrent_tracks:
             raise ValueError(
                 "MAX_PER_JOB_CONCURRENT_TRACKS cannot exceed MAX_GLOBAL_CONCURRENT_TRACKS"

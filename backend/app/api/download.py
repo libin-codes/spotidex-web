@@ -3,7 +3,7 @@ import contextlib
 import json
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocketState
 
+from app.config import Settings
 from app.dependencies import (
     ClientIPDep,
     DownloadManagerDep,
@@ -22,10 +23,12 @@ from app.errors import NotFoundError, ServiceUnavailableError, ValidationDomainE
 from app.logging import bind_job_id
 from app.models import (
     TERMINAL_DOWNLOAD_STATUSES,
+    AlbumModel,
     CollectionDownloadRequest,
     DownloadJob,
     DownloadJobType,
     DownloadResponse,
+    PlaylistModel,
     TrackDownloadRequest,
     TrackModel,
 )
@@ -209,6 +212,40 @@ async def download_track(
     return DownloadResponse(job_id=job_id)
 
 
+async def _start_collection_download(
+    *,
+    payload: CollectionDownloadRequest,
+    fetch_collection: Callable[[str], Awaitable[PlaylistModel | AlbumModel]],
+    job_type: DownloadJobType,
+    resource: str,
+    manager: DownloadManager,
+    settings: Settings,
+    client_ip: str,
+) -> DownloadResponse:
+    validated_id = validate_spotify_id(payload.spotify_id, resource=resource)
+    requested_ids = _validate_requested_track_ids(
+        payload.track_ids,
+        max_tracks=settings.max_tracks_per_job,
+    )
+    manager.check_capacity(client_ip=client_ip)
+    collection = await fetch_collection(validated_id)
+    selected_tracks = _select_collection_tracks(
+        collection.tracks,
+        requested_ids,
+        max_tracks=settings.max_tracks_per_job,
+        resource=resource,
+    )
+    job_id = manager.create_job(
+        collection.name,
+        job_type,
+        selected_tracks,
+        client_ip=client_ip,
+    )
+    bind_job_id(job_id)
+    manager.start_download(job_id, selected_tracks)
+    return DownloadResponse(job_id=job_id)
+
+
 @router.post("/playlist", response_model=DownloadResponse, dependencies=[_download_rate_limit])
 async def download_playlist(
     payload: CollectionDownloadRequest,
@@ -217,28 +254,15 @@ async def download_playlist(
     settings: SettingsDep,
     client_ip: ClientIPDep,
 ) -> DownloadResponse:
-    validated_id = validate_spotify_id(payload.spotify_id, resource="Playlist")
-    requested_ids = _validate_requested_track_ids(
-        payload.track_ids,
-        max_tracks=settings.max_tracks_per_job,
-    )
-    manager.check_capacity(client_ip=client_ip)
-    playlist = await spotify.get_playlist(validated_id)
-    selected_tracks = _select_collection_tracks(
-        playlist.tracks,
-        requested_ids,
-        max_tracks=settings.max_tracks_per_job,
+    return await _start_collection_download(
+        payload=payload,
+        fetch_collection=spotify.get_playlist,
+        job_type=DownloadJobType.PLAYLIST,
         resource="Playlist",
-    )
-    job_id = manager.create_job(
-        playlist.name,
-        DownloadJobType.PLAYLIST,
-        selected_tracks,
+        manager=manager,
+        settings=settings,
         client_ip=client_ip,
     )
-    bind_job_id(job_id)
-    manager.start_download(job_id, selected_tracks)
-    return DownloadResponse(job_id=job_id)
 
 
 @router.post("/album", response_model=DownloadResponse, dependencies=[_download_rate_limit])
@@ -249,28 +273,15 @@ async def download_album(
     settings: SettingsDep,
     client_ip: ClientIPDep,
 ) -> DownloadResponse:
-    validated_id = validate_spotify_id(payload.spotify_id, resource="Album")
-    requested_ids = _validate_requested_track_ids(
-        payload.track_ids,
-        max_tracks=settings.max_tracks_per_job,
-    )
-    manager.check_capacity(client_ip=client_ip)
-    album = await spotify.get_album(validated_id)
-    selected_tracks = _select_collection_tracks(
-        album.tracks,
-        requested_ids,
-        max_tracks=settings.max_tracks_per_job,
+    return await _start_collection_download(
+        payload=payload,
+        fetch_collection=spotify.get_album,
+        job_type=DownloadJobType.ALBUM,
         resource="Album",
-    )
-    job_id = manager.create_job(
-        album.name,
-        DownloadJobType.ALBUM,
-        selected_tracks,
+        manager=manager,
+        settings=settings,
         client_ip=client_ip,
     )
-    bind_job_id(job_id)
-    manager.start_download(job_id, selected_tracks)
-    return DownloadResponse(job_id=job_id)
 
 
 @router.get("/{job_id}", response_model=DownloadJob)
@@ -298,8 +309,8 @@ async def download_status(
     bind_job_id(job_id)
     await websocket.accept()
 
-    if manager.get_job(job_id) is None:
-        await websocket.close(code=4004, reason="Download Job not found")
+    if manager.get_ws_snapshot(job_id) is None:
+        await websocket.close(code=4004, reason="Download Job not found or expired")
         return
 
     send_lock = asyncio.Lock()
@@ -315,9 +326,9 @@ async def download_status(
 
     try:
         async with manager.subscribe_job(job_id) as subscription:
-            snapshot = manager.get_job(job_id)
+            snapshot = manager.get_ws_snapshot(job_id)
             if snapshot is None:
-                await close_socket(code=4004, reason="Download Job not found")
+                await close_socket(code=4004, reason="Download Job not found or expired")
                 return
 
             last_sent: dict[str, object] = snapshot.model_dump(mode="json")

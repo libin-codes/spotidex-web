@@ -198,15 +198,6 @@ export async function getDownloadJob(jobId: string): Promise<DownloadJob> {
   return res.json();
 }
 
-export async function cancelDownloadJob(jobId: string): Promise<DownloadJob> {
-  const res = await fetch(
-    buildApiUrl(`/download/${encodeURIComponent(jobId)}`),
-    { method: "DELETE" },
-  );
-  if (!res.ok) throw await parseApiError(res, "Failed to cancel download");
-  return res.json();
-}
-
 export function getDownloadFileUrl(jobId: string): string {
   return buildApiUrl(`/download/${encodeURIComponent(jobId)}/file`);
 }
