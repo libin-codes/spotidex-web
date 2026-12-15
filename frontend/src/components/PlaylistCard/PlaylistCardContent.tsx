@@ -38,22 +38,15 @@ export default function PlaylistCardContent({
     toggleAll,
   } = useTrackSelection(trackIds);
 
-  const { job, fileUrl, isExpired, onManualSave, downloadPlaylist, reset, isPending } =
-    useDownload();
-
-  const isDownloading =
-    isPending ||
-    job?.status === "downloading" ||
-    job?.status === "pending" ||
-    job?.status === "packaging";
+  const { session, startPlaylist, markArtifactSaved, reset } = useDownload();
 
   useEffect(() => {
-    onDownloadingChange?.(isDownloading);
-  }, [isDownloading, onDownloadingChange]);
+    onDownloadingChange?.(session.isDownloading);
+  }, [session.isDownloading, onDownloadingChange]);
 
   const handleDownload = useCallback(() => {
-    downloadPlaylist(playlist.spotify_id, selectedTrackIds);
-  }, [playlist.spotify_id, selectedTrackIds, downloadPlaylist]);
+    startPlaylist(playlist.spotify_id, selectedTrackIds);
+  }, [playlist.spotify_id, selectedTrackIds, startPlaylist]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -73,15 +66,12 @@ export default function PlaylistCardContent({
         totalTracks={uniqueTracks.length}
         isAllSelected={isAllSelected}
         onToggleAll={toggleAll}
-        job={job}
+        session={session}
       />
       <TrackContainerFooter
-        job={job}
-        isPending={isPending}
-        fileUrl={fileUrl}
-        isExpired={isExpired}
+        session={session}
         onDownloadClick={handleDownload}
-        onManualSave={onManualSave}
+        onManualSave={markArtifactSaved}
         onReset={reset}
         selectedCount={selectedCount}
         coverUrl={playlist.cover_url}

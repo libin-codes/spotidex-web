@@ -1,15 +1,15 @@
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Download, Loader2, RotateCcw } from "lucide-react";
 import { DownloadButton } from "@/components/DownloadButton";
+import {
+  IDLE_DOWNLOAD_SNAPSHOT,
+  type DownloadSessionSnapshot,
+} from "@/lib/download-job-session";
 import { LIQUID_FLUID, LIQUID_SNAPPY } from "@/lib/motion";
 import { formatFileSize } from "@/lib/utils";
-import type { DownloadJob } from "@/api/types";
 
 type TrackContainerFooterProps = {
-  job?: DownloadJob | null;
-  isPending?: boolean;
-  fileUrl?: string | null;
-  isExpired?: boolean;
+  session?: DownloadSessionSnapshot;
   onDownloadClick?: () => void;
   onManualSave?: () => void;
   onReset?: () => void;
@@ -18,50 +18,40 @@ type TrackContainerFooterProps = {
 };
 
 export default function TrackContainerFooter({
-  job,
-  isPending = false,
-  fileUrl = null,
-  isExpired = false,
+  session = IDLE_DOWNLOAD_SNAPSHOT,
   onDownloadClick,
   onManualSave,
   onReset,
   selectedCount,
   coverUrl,
 }: TrackContainerFooterProps) {
-  const effectiveStatus = job?.status ?? (isPending ? "pending" : null);
-  const isJobActive =
-    effectiveStatus === "pending" ||
-    effectiveStatus === "downloading" ||
-    effectiveStatus === "packaging" ||
-    effectiveStatus === "completed" ||
-    effectiveStatus === "failed";
+  const {
+    phase,
+    job,
+    isActive: isJobActive,
+    isDownloading,
+    progressPercent: percent,
+    fileUrl,
+    artifactFilename,
+    artifactSizeBytes,
+    completedCount,
+    failedCount,
+  } = session;
 
   const label =
     selectedCount === 0
       ? "Select songs to save"
       : `Save ${selectedCount} ${selectedCount === 1 ? "song" : "songs"} as ZIP`;
 
-  const isPreparing = effectiveStatus === "pending";
-  const isPackaging = effectiveStatus === "packaging";
-  const isCompleted = effectiveStatus === "completed";
-  const isFailed = effectiveStatus === "failed";
-  const isReadyToSave = isCompleted && !!fileUrl && !isExpired;
-
-  const percent = !isJobActive
-    ? 0
-    : isCompleted
-      ? 100
-      : isPackaging
-        ? 97
-        : isPreparing
-          ? 0
-          : Math.min(95, Math.max(0, Math.round(job?.overall_progress ?? 0)));
+  const isPreparing = phase === "submitting" || phase === "queued";
+  const isPackaging = phase === "packaging";
+  const isReadyToSave = phase === "ready" && !!fileUrl;
+  const isCompleted = phase === "ready" || phase === "expired";
+  const isFailed = phase === "failed";
 
   const activeTrack = job?.tracks.find((t) => t.status === "downloading");
-  const sizeLabel = formatFileSize(job?.file_size);
-  const totalCount = job?.total ?? selectedCount;
-  const completedCount = job?.completed ?? 0;
-  const failedCount = job?.failed ?? 0;
+  const sizeLabel = formatFileSize(artifactSizeBytes);
+  const totalCount = job ? session.totalCount : selectedCount;
 
   const headline = !isJobActive
     ? ""
@@ -99,7 +89,7 @@ export default function TrackContainerFooter({
           className="shrink-0 pt-1"
         >
           <DownloadButton
-            job={job}
+            session={session}
             onClick={onDownloadClick}
             disabled={selectedCount === 0}
             idleLabel={label}
@@ -166,11 +156,11 @@ export default function TrackContainerFooter({
                     />
                     Retry
                   </motion.button>
-                ) : isCompleted && isReadyToSave && sizeLabel ? (
+                ) : isReadyToSave && sizeLabel ? (
                   <span className="tabular shrink-0 text-[12.5px] font-semibold text-primary-vivid">
                     {sizeLabel}
                   </span>
-                ) : !isCompleted ? (
+                ) : isDownloading ? (
                   <span className="tabular shrink-0 text-[13px] font-bold text-primary-vivid">
                     {percent}%
                   </span>
@@ -183,7 +173,7 @@ export default function TrackContainerFooter({
                 </p>
               )}
 
-              {!isCompleted && !isFailed && (
+              {isDownloading && (
                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/16">
                   <motion.div
                     className="h-full w-full origin-left rounded-full bg-primary-vivid"
@@ -201,7 +191,7 @@ export default function TrackContainerFooter({
               {isReadyToSave && fileUrl ? (
                 <motion.a
                   href={fileUrl}
-                  download={job?.filename ?? undefined}
+                  download={artifactFilename ?? undefined}
                   rel="noopener"
                   onClick={onManualSave}
                   whileTap={{ scale: 0.96 }}

@@ -3,9 +3,13 @@ import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, Check, Clock, Minus } from "lucide-react";
 import TrackItem from "./TrackItem";
 import { dedupeTracksById } from "@/hooks/use-track-selection";
+import {
+  IDLE_DOWNLOAD_SNAPSHOT,
+  type DownloadSessionSnapshot,
+} from "@/lib/download-job-session";
 import { LIQUID_SNAPPY } from "@/lib/motion";
 import { cn } from "@/lib/utils";
-import type { DownloadJob, TrackDownloadProgress, TrackModel } from "@/api/types";
+import type { TrackDownloadProgress, TrackModel } from "@/api/types";
 
 const STATUS_ORDER: Record<string, number> = {
   downloading: 0,
@@ -13,6 +17,18 @@ const STATUS_ORDER: Record<string, number> = {
   failed: 2,
   completed: 3,
 };
+
+function makeQueuedTrackProgress(track: TrackModel): TrackDownloadProgress {
+  return {
+    spotify_id: track.spotify_id,
+    name: track.name,
+    artists: track.artists,
+    status: "pending",
+    percent: 0,
+    error: null,
+    duration_seconds: track.duration_seconds,
+  };
+}
 
 type TrackItemListProps = {
   tracks: TrackModel[];
@@ -22,7 +38,7 @@ type TrackItemListProps = {
   totalTracks: number;
   isAllSelected: boolean;
   onToggleAll: () => void;
-  job?: DownloadJob | null;
+  session?: DownloadSessionSnapshot;
 };
 
 export default function TrackItemList({
@@ -33,16 +49,10 @@ export default function TrackItemList({
   totalTracks,
   isAllSelected,
   onToggleAll,
-  job,
+  session = IDLE_DOWNLOAD_SNAPSHOT,
 }: TrackItemListProps) {
-  const isJobActive =
-    !!job &&
-    (job.status === "pending" ||
-      job.status === "downloading" ||
-      job.status === "packaging" ||
-      job.status === "completed" ||
-      job.status === "failed");
-  const jobTracks = isJobActive ? job.tracks : undefined;
+  const { isActive: isJobActive, job } = session;
+  const jobTracks = isJobActive ? job?.tracks : undefined;
 
   const trackStatusMap = useMemo(() => {
     const map = new Map<string, TrackDownloadProgress>();
@@ -53,23 +63,30 @@ export default function TrackItemList({
   const uniqueTracks = useMemo(() => dedupeTracksById(tracks), [tracks]);
 
   const visibleTracks = useMemo(() => {
-    return jobTracks
+    return isJobActive
       ? uniqueTracks.filter((track) => selectedIds.has(track.spotify_id))
       : uniqueTracks;
-  }, [uniqueTracks, jobTracks, selectedIds]);
+  }, [uniqueTracks, isJobActive, selectedIds]);
 
   const sortedTracks = useMemo(() => {
     return [...visibleTracks].sort((a, b) => {
-      const aStatus = trackStatusMap.get(a.spotify_id)?.status ?? "idle";
-      const bStatus = trackStatusMap.get(b.spotify_id)?.status ?? "idle";
+      const aStatus =
+        trackStatusMap.get(a.spotify_id)?.status ??
+        (isJobActive ? "pending" : "idle");
+      const bStatus =
+        trackStatusMap.get(b.spotify_id)?.status ??
+        (isJobActive ? "pending" : "idle");
       return (STATUS_ORDER[aStatus] ?? 4) - (STATUS_ORDER[bStatus] ?? 4);
     });
-  }, [visibleTracks, trackStatusMap]);
+  }, [visibleTracks, trackStatusMap, isJobActive]);
 
-  const pendingCount = useMemo(
-    () => (job?.tracks ?? []).filter((t) => t.status === "pending").length,
-    [job?.tracks]
-  );
+  const pendingCount = useMemo(() => {
+    if (!isJobActive) return 0;
+    if (!job) return selectedCount;
+    return job.tracks.filter((t) => t.status === "pending").length;
+  }, [isJobActive, job, selectedCount]);
+
+  const activeTotalCount = job ? session.totalCount : selectedCount;
 
   return (
     <section
@@ -81,21 +98,21 @@ export default function TrackItemList({
           <div className="flex items-center gap-3.5">
             <span className="inline-flex items-center gap-1.5 text-status-success">
               <Check className="size-3.5" strokeWidth={2.6} aria-hidden="true" />
-              {job!.completed} Ready
+              {session.completedCount} Ready
             </span>
             <span className="inline-flex items-center gap-1.5 text-status-pending">
               <Clock className="size-3.5" strokeWidth={2.2} aria-hidden="true" />
               {pendingCount} Queued
             </span>
-            {job!.failed > 0 && (
+            {session.failedCount > 0 && (
               <span className="inline-flex items-center gap-1.5 text-destructive">
                 <AlertCircle className="size-3.5" strokeWidth={2.2} aria-hidden="true" />
-                {job!.failed} Failed
+                {session.failedCount} Failed
               </span>
             )}
           </div>
           <span className="text-muted-foreground">
-            {job!.total} {job!.total === 1 ? "track" : "tracks"}
+            {activeTotalCount} {activeTotalCount === 1 ? "track" : "tracks"}
           </span>
         </div>
       ) : (
@@ -115,7 +132,7 @@ export default function TrackItemList({
                 "inline-flex size-5 items-center justify-center rounded-full border transition-all duration-150",
                 isAllSelected || selectedCount > 0
                   ? "border-primary bg-primary text-primary-foreground shadow-[0_2px_8px_-2px_rgba(18,122,59,0.45)]"
-                  : "border-input bg-background/40"
+                  : "border-input bg-background/40",
               )}
             >
               <AnimatePresence mode="wait" initial={false}>
@@ -162,7 +179,12 @@ export default function TrackItemList({
               isFirst={index === 0}
               isSelected={selectedIds.has(track.spotify_id)}
               onSelectChange={() => onToggle(track.spotify_id)}
-              trackStatus={trackStatusMap.get(track.spotify_id) ?? "idle"}
+              trackStatus={
+                isJobActive
+                  ? (trackStatusMap.get(track.spotify_id) ??
+                    makeQueuedTrackProgress(track))
+                  : "idle"
+              }
             />
           ))}
         </div>

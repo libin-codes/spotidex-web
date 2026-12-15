@@ -2,6 +2,7 @@ import TrackContainerHeader from "@/components/TrackContainer/TrackContainerHead
 import TrackItemList from "@/components/TrackContainer/TrackItemList";
 import TrackContainerFooter from "@/components/TrackContainer/TrackContainerFooter";
 import { useState } from "react";
+import { buildDownloadSessionSnapshot } from "@/lib/download-job-session";
 import type { TrackModel, TrackDownloadProgress, DownloadJob } from "@/api/types";
 
 const mockTrack: TrackModel = {
@@ -75,6 +76,11 @@ const MOCK_JOB: DownloadJob = {
   overall_progress: 40.5,
 };
 
+const MOCK_SESSION = buildDownloadSessionSnapshot({
+  jobId: MOCK_JOB.job_id,
+  job: MOCK_JOB,
+});
+
 export default function TrackItemDemo() {
   const [selectedIds] = useState(
     () => new Set(["demo-pending", "demo-dl", "demo-completed", "demo-failed"])
@@ -97,10 +103,10 @@ export default function TrackItemDemo() {
         totalTracks={MOCK_TRACKS.length}
         isAllSelected={false}
         onToggleAll={() => {}}
-        job={MOCK_JOB}
+        session={MOCK_SESSION}
       />
       <TrackContainerFooter
-        job={MOCK_JOB}
+        session={MOCK_SESSION}
         selectedCount={selectedIds.size}
         coverUrl="https://picsum.photos/seed/demo/64"
       />
