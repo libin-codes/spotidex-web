@@ -530,7 +530,6 @@ def test_delete_cancels_in_flight_job_notifies_subscribers_and_stops_remaining_t
             first_exited.set()
 
     monkeypatch.setattr("app.services.download_manager.download_track", _gated_download)
-    monkeypatch.setattr("app.services.download_manager.MAX_CONCURRENT", 1)
 
     playlist = PlaylistModel(
         spotify_id=PLAYLIST_ID_CANCEL,
@@ -548,7 +547,7 @@ def test_delete_cancels_in_flight_job_notifies_subscribers_and_stops_remaining_t
     )
 
     app = create_app(
-        settings=_offline_settings(tmp_path),
+        settings=_offline_settings(tmp_path, max_per_job_concurrent_tracks=1),
         spotify_transport=make_mock_spotify_transport(playlists=[playlist]),
     )
     with TestClient(app) as client:
