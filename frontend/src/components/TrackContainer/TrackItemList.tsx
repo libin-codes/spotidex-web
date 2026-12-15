@@ -34,7 +34,6 @@ export default function TrackItemList({
   onToggleAll,
   job,
 }: TrackItemListProps) {
-  const jobTracks = job?.tracks;
   const isJobActive =
     !!job &&
     (job.status === "pending" ||
@@ -42,6 +41,7 @@ export default function TrackItemList({
       job.status === "packaging" ||
       job.status === "completed" ||
       job.status === "failed");
+  const jobTracks = isJobActive ? job.tracks : undefined;
 
   const trackStatusMap = useMemo(() => {
     const map = new Map<string, TrackDownloadProgress>();

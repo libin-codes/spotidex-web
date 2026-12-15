@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -6,6 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app.config import Settings
 from app.main import create_app
@@ -109,7 +111,17 @@ async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("app.services.download_manager.download_track", _fake_download_track)
+    release_tracks = threading.Event()
+
+    def _gated_download_track(
+        track: TrackModel,
+        output_dir: str,
+        on_progress: Callable[[float], None],
+    ) -> None:
+        release_tracks.wait(timeout=5.0)
+        _fake_download_track(track, output_dir, on_progress)
+
+    monkeypatch.setattr("app.services.download_manager.download_track", _gated_download_track)
 
     playlist = PlaylistModel(
         spotify_id="pl-1",
@@ -125,55 +137,57 @@ async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
     )
 
     app = create_app(settings=_offline_settings(tmp_path))
-    async with app.router.lifespan_context(app):
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            post_res = await client.post("/download/playlist", json=playlist.model_dump())
-            assert post_res.status_code == 200
-            job_id = post_res.json()["job_id"]
+    try:
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                post_res = await client.post("/download/playlist", json=playlist.model_dump())
+                assert post_res.status_code == 200
+                job_id = post_res.json()["job_id"]
 
-            manager = app.state.download_manager
-            queue = manager.get_queue(job_id)
-            assert queue is not None
+                manager = app.state.download_manager
+                seen_statuses: list[str] = []
+                async with manager.subscribe_job(job_id) as subscription:
+                    release_tracks.set()
+                    while True:
+                        msg = await asyncio.wait_for(subscription.get(), timeout=5.0)
+                        if msg is None:
+                            break
+                        status_val = str(msg["status"])
+                        seen_statuses.append(status_val)
+                        if status_val == DownloadStatus.DOWNLOADING.value:
+                            assert float(msg["overall_progress"]) <= 95.0  # type: ignore[arg-type]
+                        if status_val == DownloadStatus.PACKAGING.value:
+                            assert float(msg["overall_progress"]) == 97.0  # type: ignore[arg-type]
 
-            seen_statuses: list[str] = []
-            while True:
-                msg = await asyncio.wait_for(queue.get(), timeout=5.0)
-                if msg is None:
-                    break
-                status_val = str(msg["status"])
-                seen_statuses.append(status_val)
-                if status_val == DownloadStatus.DOWNLOADING.value:
-                    assert float(msg["overall_progress"]) <= 95.0  # type: ignore[arg-type]
-                if status_val == DownloadStatus.PACKAGING.value:
-                    assert float(msg["overall_progress"]) == 97.0  # type: ignore[arg-type]
+                assert DownloadStatus.PACKAGING.value in seen_statuses
+                assert seen_statuses[-1] == DownloadStatus.COMPLETED.value
 
-            assert DownloadStatus.PACKAGING.value in seen_statuses
-            assert seen_statuses[-1] == DownloadStatus.COMPLETED.value
+                job = manager.get_job(job_id)
+                assert job is not None
+                assert job.filename == "Summer Vibes.zip"
+                assert job.file_size is not None and job.file_size > 8000
+                assert job.expires_at is not None
 
-            job = manager.get_job(job_id)
-            assert job is not None
-            assert job.filename == "Summer Vibes.zip"
-            assert job.file_size is not None and job.file_size > 8000
-            assert job.expires_at is not None
+                # Serving pre-built ZIP from disk works repeatedly and contains both MP3s
+                res1 = await client.get(f"/download/{job_id}/file")
+                assert res1.status_code == 200
+                assert res1.headers["content-type"] == "application/zip"
+                assert res1.headers["x-content-type-options"] == "nosniff"
+                assert int(res1.headers["content-length"]) == job.file_size
 
-            # Serving pre-built ZIP from disk works repeatedly and contains both MP3s
-            res1 = await client.get(f"/download/{job_id}/file")
-            assert res1.status_code == 200
-            assert res1.headers["content-type"] == "application/zip"
-            assert res1.headers["x-content-type-options"] == "nosniff"
-            assert int(res1.headers["content-length"]) == job.file_size
+                res2 = await client.get(f"/download/{job_id}/file")
+                assert res2.status_code == 200
+                assert res2.content == res1.content
 
-            res2 = await client.get(f"/download/{job_id}/file")
-            assert res2.status_code == 200
-            assert res2.content == res1.content
+                tmp_zip = Path(manager.get_job_dir(job_id) or "") / "_archive.zip"
+                with zipfile.ZipFile(tmp_zip, "r") as zf:
+                    names = sorted(zf.namelist())
+                assert names == ["Song One - Artist A.mp3", "Song Two - Artist B.mp3"]
 
-            tmp_zip = Path(manager.get_job_dir(job_id) or "") / "_archive.zip"
-            with zipfile.ZipFile(tmp_zip, "r") as zf:
-                names = sorted(zf.namelist())
-            assert names == ["Song One - Artist A.mp3", "Song Two - Artist B.mp3"]
-
-            manager.remove_job_dir(job_id)
+                manager.remove_job_dir(job_id)
+    finally:
+        release_tracks.set()
 
 
 def test_websocket_reconnect_after_completion_returns_snapshot(
@@ -189,13 +203,13 @@ def test_websocket_reconnect_after_completion_returns_snapshot(
         assert post_res.status_code == 200
         job_id = post_res.json()["job_id"]
 
-        # First WS drains queue until completion
+        # First WS drains updates until completion
         with client.websocket_connect(f"/download/{job_id}/status") as ws:
             last_msg = None
             while True:
                 try:
                     last_msg = ws.receive_json()
-                except Exception:
+                except WebSocketDisconnect:
                     break
             assert last_msg is not None
             assert last_msg["status"] == "completed"

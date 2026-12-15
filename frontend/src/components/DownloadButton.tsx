@@ -33,10 +33,12 @@ export function DownloadButton({
   const isPackaging = status === "packaging";
   const isCompleted = status === "completed";
   const isFailed = status === "failed";
+  const isCancelled = status === "cancelled";
   const isWorking = isPreparing || isDownloading || isPackaging;
   const isReadyToSave = isCompleted && !!fileUrl && !isExpired;
   const isCompletedExpired = isCompleted && (!fileUrl || isExpired);
-  const isLocked = isWorking || (status === null && disabled);
+  const isIdleLike = status === null || isCancelled;
+  const isLocked = isWorking || (isIdleLike && disabled);
 
   const progress = isDownloading
     ? Math.min(99, Math.max(0, Math.round(job?.overall_progress ?? 0)))
@@ -61,10 +63,10 @@ export function DownloadButton({
   const sharedClasses = cn(
     "relative flex h-12 w-full items-center justify-center overflow-hidden rounded-full px-5 text-[15.5px] font-semibold tracking-[-0.015em] transition-colors cursor-pointer",
     "disabled:cursor-not-allowed",
-    (status === null && !disabled) || isReadyToSave || isCompletedExpired
+    (isIdleLike && !disabled) || isReadyToSave || isCompletedExpired
       ? "lg-emerald-btn hover:brightness-105"
       : null,
-    status === null &&
+    isIdleLike &&
       disabled &&
       "lg-glass text-muted-foreground opacity-65",
     isWorking && "lg-capsule",
@@ -94,7 +96,7 @@ export function DownloadButton({
           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
           className="tabular relative z-10 inline-flex items-center gap-2"
         >
-          {(status === null || isReadyToSave) && (
+          {(status === null || isReadyToSave || (isCancelled && disabled)) && (
             <Download className="size-[18px]" strokeWidth={2.2} aria-hidden="true" />
           )}
           {isWorking && (
@@ -104,11 +106,11 @@ export function DownloadButton({
               aria-hidden="true"
             />
           )}
-          {(isFailed || isCompletedExpired) && (
+          {(isFailed || isCompletedExpired || (isCancelled && !disabled)) && (
             <RotateCcw className="size-[18px]" strokeWidth={2.2} aria-hidden="true" />
           )}
 
-          {status === null && idleLabel}
+          {isIdleLike && idleLabel}
           {isPreparing && "Preparing download…"}
           {isDownloading &&
             (isFinalizingTrack
@@ -179,6 +181,20 @@ export function DownloadButton({
             className="mt-2.5 px-1 text-center text-[12.5px] font-medium text-muted-foreground"
           >
             File link expired — tap above to prepare a fresh copy
+          </motion.p>
+        )}
+        {isCancelled && (
+          <motion.p
+            key="cancelled-hint"
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -2 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="mt-2.5 px-1 text-center text-[12.5px] font-medium text-muted-foreground"
+          >
+            Download cancelled — tap above to start again
           </motion.p>
         )}
       </AnimatePresence>

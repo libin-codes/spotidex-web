@@ -29,7 +29,8 @@ export type DownloadJobStatus =
   | "downloading"
   | "packaging"
   | "completed"
-  | "failed";
+  | "failed"
+  | "cancelled";
 
 export type DownloadJob = {
   job_id: string;
