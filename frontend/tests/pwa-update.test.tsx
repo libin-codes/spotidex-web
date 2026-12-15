@@ -65,6 +65,7 @@ class FakeServiceWorker implements ServiceWorkerLike {
 class FakeServiceWorkerRegistration implements ServiceWorkerRegistrationLike {
   installing: FakeServiceWorker | null = null;
   waiting: FakeServiceWorker | null = null;
+  readonly update = vi.fn<() => Promise<void>>(async () => {});
   private readonly listeners: ListenerMap = new Map();
 
   addEventListener(
@@ -275,6 +276,9 @@ describe("PWA registration and Download Job-safe deferred update toast", () => {
     expect(screen.getAllByText("Update available")).toHaveLength(1);
 
     const reloadButton = screen.getByRole("button", { name: "Reload" });
+    expect(reloadButton.className).toContain("min-h-11!");
+    expect(reloadButton.className).toContain("h-11!");
+    expect(reloadButton.className).not.toContain("h-8!");
     fireEvent.click(reloadButton);
 
     expect(waitingWorker.postMessage).toHaveBeenCalledTimes(1);
@@ -469,6 +473,210 @@ describe("PWA registration and Download Job-safe deferred update toast", () => {
     expect(container.register).toHaveBeenCalledWith("/sw.js");
     expect(screen.queryByText("Update available")).toBeNull();
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("immediately reloads once without deadlocking if another tab already activated the waiting worker", async () => {
+    const activeWorker = new FakeServiceWorker("activated");
+    const waitingWorker = new FakeServiceWorker("installed");
+    const container = new FakeServiceWorkerContainer({
+      controller: activeWorker,
+      waiting: waitingWorker,
+    });
+    const reload = vi.fn();
+
+    render(
+      <PwaUpdateHarness
+        isDownloading={false}
+        serviceWorker={container}
+        reload={reload}
+      />
+    );
+
+    expect(await screen.findByText("Update available")).toBeTruthy();
+
+    // Another tab activates the shared waiting worker and controllerchange fires before user clicks Reload
+    act(() => {
+      waitingWorker.setState("activating");
+      waitingWorker.setState("activated");
+      container.emitControllerChange(waitingWorker);
+    });
+
+    expect(reload).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+
+    expect(waitingWorker.postMessage).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledTimes(1);
+
+    // Extra controllerchange events must not cause a second reload
+    act(() => {
+      container.emitControllerChange(waitingWorker);
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("dismisses the stale update toast and clears waiting state if the waiting worker becomes redundant", async () => {
+    const activeWorker = new FakeServiceWorker("activated");
+    const staleWaiting = new FakeServiceWorker("installed");
+    const container = new FakeServiceWorkerContainer({
+      controller: activeWorker,
+      waiting: staleWaiting,
+    });
+    const reload = vi.fn();
+
+    render(
+      <PwaUpdateHarness
+        isDownloading={false}
+        serviceWorker={container}
+        reload={reload}
+      />
+    );
+
+    expect(await screen.findByText("Update available")).toBeTruthy();
+
+    // Worker transitions to redundant while toast is open -> toast dismisses cleanly
+    act(() => {
+      staleWaiting.setState("redundant");
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText("Update available")).toBeNull();
+    });
+    expect(staleWaiting.postMessage).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    // A newer waiting worker arriving afterwards still works cleanly
+    const freshWaiting = new FakeServiceWorker("installing");
+    act(() => {
+      container.registration.emitUpdateFound(freshWaiting);
+      container.registration.waiting = freshWaiting;
+      freshWaiting.setState("installed");
+    });
+
+    expect(await screen.findByText("Update available")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(freshWaiting.postMessage).toHaveBeenCalledWith({
+      type: "SKIP_WAITING",
+    });
+
+    act(() => {
+      container.emitControllerChange(freshWaiting);
+    });
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not post SKIP_WAITING or deadlock if Reload is clicked on an already-redundant waiting worker", async () => {
+    const activeWorker = new FakeServiceWorker("activated");
+    const staleWaiting = new FakeServiceWorker("installed");
+    const container = new FakeServiceWorkerContainer({
+      controller: activeWorker,
+      waiting: staleWaiting,
+    });
+    const reload = vi.fn();
+
+    render(
+      <PwaUpdateHarness
+        isDownloading={false}
+        serviceWorker={container}
+        reload={reload}
+      />
+    );
+
+    expect(await screen.findByText("Update available")).toBeTruthy();
+
+    // Simulate state becoming redundant right before Reload click fires (without waiting for re-render)
+    staleWaiting.state = "redundant";
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+
+    expect(staleWaiting.postMessage).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    await waitFor(() => {
+      expect(screen.queryByText("Update available")).toBeNull();
+    });
+
+    // Future update must not be deadlocked by reloadArmedRef
+    const freshWaiting = new FakeServiceWorker("installing");
+    act(() => {
+      container.registration.emitUpdateFound(freshWaiting);
+      container.registration.waiting = freshWaiting;
+      freshWaiting.setState("installed");
+    });
+
+    expect(await screen.findByText("Update available")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(freshWaiting.postMessage).toHaveBeenCalledWith({
+      type: "SKIP_WAITING",
+    });
+  });
+
+  it("checks for service worker updates when returning to foreground and cleans up on unmount", async () => {
+    const container = new FakeServiceWorkerContainer({
+      controller: new FakeServiceWorker("activated"),
+    });
+    const reload = vi.fn();
+    let currentTime = 1_000_000;
+    const dateNowSpy = vi.spyOn(Date, "now").mockImplementation(() => currentTime);
+    const originalVisibility = Object.getOwnPropertyDescriptor(
+      document,
+      "visibilityState"
+    );
+
+    const setVisibility = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: state,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+
+    try {
+      const { unmount } = render(
+        <PwaUpdateHarness
+          isDownloading={false}
+          serviceWorker={container}
+          reload={reload}
+        />
+      );
+
+      await waitFor(() => {
+        expect(container.register).toHaveBeenCalledWith("/sw.js");
+      });
+
+      // Backgrounding must not trigger an update check
+      setVisibility("hidden");
+      expect(container.registration.update).not.toHaveBeenCalled();
+
+      // Returning to foreground triggers registration.update()
+      setVisibility("visible");
+      expect(container.registration.update).toHaveBeenCalledTimes(1);
+
+      // Rapid visibility flip within throttle window does not spam update()
+      currentTime += 10_000;
+      setVisibility("hidden");
+      setVisibility("visible");
+      expect(container.registration.update).toHaveBeenCalledTimes(1);
+
+      // After throttle interval elapses, foreground resume checks again (and swallows rejections)
+      container.registration.update.mockRejectedValueOnce(new Error("offline"));
+      currentTime += 60_000;
+      setVisibility("visible");
+      expect(container.registration.update).toHaveBeenCalledTimes(2);
+      await flushMicrotasksAndSonner();
+
+      // Unmounting removes the visibilitychange listener cleanly
+      unmount();
+      currentTime += 120_000;
+      setVisibility("visible");
+      expect(container.registration.update).toHaveBeenCalledTimes(2);
+    } finally {
+      dateNowSpy.mockRestore();
+      if (originalVisibility) {
+        Object.defineProperty(document, "visibilityState", originalVisibility);
+      } else {
+        Reflect.deleteProperty(document, "visibilityState");
+      }
+    }
   });
 
   it("wires App with zero custom install prompts and never intercepts beforeinstallprompt", async () => {

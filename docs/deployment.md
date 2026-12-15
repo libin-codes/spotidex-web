@@ -67,7 +67,7 @@ docker compose -f docker-compose.prod.yml up -d --build
 ```
 
 What `docker-compose.prod.yml` and `Caddyfile` wire up:
-- **`caddy`** builds `frontend/Dockerfile` (`target: production`), serves the built Vite SPA and PWA root assets directly from `/srv` via `try_files`, compresses responses (`zstd`/`gzip`), sets `Cache-Control: no-cache` on `/sw.js` and `/manifest.webmanifest` (keeping `immutable` caching scoped to `/assets/*` and `/fonts/*`), and uses `handle_path /api/*` to strip `/api` and reverse-proxy HTTP + WebSocket upgrades (`flush_interval -1`) to `backend:8000`.
+- **`caddy`** builds `frontend/Dockerfile` (`target: production`), serves PWA root assets directly from `/srv` without `/index.html` fallback and the built Vite SPA via `try_files`, compresses responses (`zstd`/`gzip`), sets `Cache-Control: no-cache` on `/sw.js` and `/manifest.webmanifest` (keeping `immutable` caching scoped to `/assets/*` and `/fonts/*`), and uses `handle_path /api/*` to strip `/api` and reverse-proxy HTTP + WebSocket upgrades (`flush_interval -1`) to `backend:8000`.
 - **`backend`** stays internal to the Compose network (not published directly to the host), enforces `deploy.replicas: 1`, mounts the named `spotidex_cache` volume at `/data` with `CACHE_DB_PATH=/data/spotidex_cache.db`, and starts `caddy` only after `backend` passes its `/health` check.
 
 ### 3. Multi-GB VPS tuning profile (optional)

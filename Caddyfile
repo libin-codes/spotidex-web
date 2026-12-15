@@ -26,11 +26,9 @@
 		}
 	}
 
-	# Serve built Vite SPA static assets.
+	# Serve built Vite SPA and PWA static assets.
 	handle {
 		root * /srv
-		try_files {path} /index.html
-		file_server
 
 		@immutable_assets path /assets/* /fonts/*
 		header @immutable_assets Cache-Control "public, max-age=31536000, immutable"
@@ -42,6 +40,17 @@
 			X-Content-Type-Options nosniff
 			Referrer-Policy strict-origin-when-cross-origin
 			-Server
+		}
+
+		# Serve PWA root assets directly without SPA /index.html fallback (real 404 if missing).
+		@pwa_assets path /sw.js /manifest.webmanifest /offline.html /apple-touch-icon.png /icons/*
+		handle @pwa_assets {
+			file_server
+		}
+
+		handle {
+			try_files {path} /index.html
+			file_server
 		}
 	}
 }

@@ -1,53 +1,42 @@
 export const SW_SCRIPT_URL = "/sw.js";
 export const SW_SKIP_WAITING_MESSAGE = { type: "SKIP_WAITING" } as const;
+export const SW_UPDATE_CHECK_MIN_INTERVAL_MS = 60_000;
 
-export interface ServiceWorkerLike {
+export interface EventTargetLike {
+  addEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject
+  ): void;
+  removeEventListener(
+    type: string,
+    listener: EventListenerOrEventListenerObject
+  ): void;
+}
+
+export interface ServiceWorkerLike extends EventTargetLike {
   state: ServiceWorkerState;
   postMessage(message: unknown): void;
-  addEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject
-  ): void;
-  removeEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject
-  ): void;
 }
 
-export interface ServiceWorkerRegistrationLike {
+export interface ServiceWorkerRegistrationLike extends EventTargetLike {
   installing: ServiceWorkerLike | null;
   waiting: ServiceWorkerLike | null;
-  addEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject
-  ): void;
-  removeEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject
-  ): void;
+  update(): Promise<unknown>;
 }
 
-export interface ServiceWorkerContainerLike {
+export interface ServiceWorkerContainerLike extends EventTargetLike {
   controller: ServiceWorkerLike | null;
   register(
     scriptURL: string,
     options?: RegistrationOptions
   ): Promise<ServiceWorkerRegistrationLike>;
-  addEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject
-  ): void;
-  removeEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject
-  ): void;
 }
 
 export interface RegisterPwaUpdateListenerOptions {
   onUpdateReady: (waitingWorker: ServiceWorkerLike) => void;
   isProd?: boolean;
   serviceWorker?: ServiceWorkerContainerLike | null;
-  scriptUrl?: string;
+  updateCheckIntervalMs?: number;
 }
 
 export interface ActivateWaitingServiceWorkerOptions {
@@ -62,22 +51,35 @@ function resolveDefaultServiceWorker(): ServiceWorkerContainerLike | null {
   return navigator.serviceWorker ?? null;
 }
 
+function isInstalledUpdate(
+  worker: ServiceWorkerLike | null,
+  serviceWorker: ServiceWorkerContainerLike
+): boolean {
+  return (
+    worker !== null &&
+    worker.state === "installed" &&
+    serviceWorker.controller !== null
+  );
+}
+
 /**
- * Registers the Spotidex pass-through service worker in production builds only
- * and invokes `onUpdateReady` whenever an updated worker is waiting to replace
- * an existing active controller. Never fires on first-ever install.
+ * Registers the Spotidex pass-through service worker in production builds only,
+ * checks for updates when returning to foreground, and invokes `onUpdateReady`
+ * whenever an updated worker is waiting to replace an existing active controller.
+ * Never fires on first-ever install.
  */
 export function registerPwaUpdateListener({
   onUpdateReady,
   isProd = import.meta.env.PROD,
   serviceWorker = resolveDefaultServiceWorker(),
-  scriptUrl = SW_SCRIPT_URL,
+  updateCheckIntervalMs = SW_UPDATE_CHECK_MIN_INTERVAL_MS,
 }: RegisterPwaUpdateListenerOptions): () => void {
   if (!isProd || !serviceWorker) {
     return () => {};
   }
 
   let disposed = false;
+  let lastUpdateCheckAt = -Infinity;
   const cleanups: Array<() => void> = [];
   const watchedWorkers = new WeakSet<ServiceWorkerLike>();
 
@@ -90,7 +92,7 @@ export function registerPwaUpdateListener({
     }
     watchedWorkers.add(worker);
 
-    if (worker.state === "installed" && serviceWorker.controller !== null) {
+    if (isInstalledUpdate(worker, serviceWorker)) {
       onUpdateReady(registration.waiting ?? worker);
       return;
     }
@@ -99,7 +101,7 @@ export function registerPwaUpdateListener({
       if (disposed) {
         return;
       }
-      if (worker.state === "installed" && serviceWorker.controller !== null) {
+      if (isInstalledUpdate(worker, serviceWorker)) {
         onUpdateReady(registration.waiting ?? worker);
       }
     };
@@ -111,13 +113,16 @@ export function registerPwaUpdateListener({
   };
 
   void serviceWorker
-    .register(scriptUrl)
+    .register(SW_SCRIPT_URL)
     .then((registration) => {
       if (disposed) {
         return;
       }
 
-      if (registration.waiting && serviceWorker.controller !== null) {
+      if (
+        registration.waiting &&
+        isInstalledUpdate(registration.waiting, serviceWorker)
+      ) {
         onUpdateReady(registration.waiting);
       }
 
@@ -134,6 +139,30 @@ export function registerPwaUpdateListener({
       cleanups.push(() => {
         registration.removeEventListener("updatefound", handleUpdateFound);
       });
+
+      if (typeof document !== "undefined") {
+        const handleVisibilityChange = () => {
+          if (disposed || document.visibilityState !== "visible") {
+            return;
+          }
+          const now = Date.now();
+          if (now - lastUpdateCheckAt < updateCheckIntervalMs) {
+            return;
+          }
+          lastUpdateCheckAt = now;
+          void registration.update().catch(() => {
+            // Foreground update check failures (e.g. offline) must stay silent.
+          });
+        };
+
+        document.addEventListener("visibilitychange", handleVisibilityChange);
+        cleanups.push(() => {
+          document.removeEventListener(
+            "visibilitychange",
+            handleVisibilityChange
+          );
+        });
+      }
     })
     .catch(() => {
       // Service worker registration failure must never block normal web usage.
@@ -151,9 +180,13 @@ export function registerPwaUpdateListener({
 /**
  * Arms a one-shot `controllerchange` listener and requests activation of a
  * waiting service worker via `{ type: "SKIP_WAITING" }`.
+ *
+ * - If the worker is already `"activated"` (e.g., activated by another tab),
+ *   immediately invokes `reload()` once without waiting for `controllerchange`.
+ * - If the worker is `"redundant"`, returns a no-op cleanup without posting.
  */
 export function activateWaitingServiceWorker(
-  waitingWorker: Pick<ServiceWorkerLike, "postMessage">,
+  waitingWorker: ServiceWorkerLike,
   options: ActivateWaitingServiceWorkerOptions = {}
 ): () => void {
   const container =
@@ -166,20 +199,46 @@ export function activateWaitingServiceWorker(
       window.location.reload();
     });
 
-  let hasReloaded = false;
-  const handleControllerChange = () => {
-    if (hasReloaded) {
+  if (waitingWorker.state === "redundant") {
+    return () => {};
+  }
+
+  if (waitingWorker.state === "activated") {
+    reload();
+    return () => {};
+  }
+
+  let settled = false;
+  const cleanup = () => {
+    container?.removeEventListener("controllerchange", handleControllerChange);
+    waitingWorker.removeEventListener("statechange", handleStateChange);
+  };
+
+  const triggerReloadOnce = () => {
+    if (settled) {
       return;
     }
-    hasReloaded = true;
-    container?.removeEventListener("controllerchange", handleControllerChange);
+    settled = true;
+    cleanup();
     reload();
   };
 
+  const handleControllerChange = () => {
+    triggerReloadOnce();
+  };
+
+  const handleStateChange = () => {
+    if (waitingWorker.state === "redundant") {
+      settled = true;
+      cleanup();
+    } else if (waitingWorker.state === "activated") {
+      triggerReloadOnce();
+    }
+  };
+
   container?.addEventListener("controllerchange", handleControllerChange);
+  waitingWorker.addEventListener("statechange", handleStateChange);
   waitingWorker.postMessage(SW_SKIP_WAITING_MESSAGE);
 
-  return () => {
-    container?.removeEventListener("controllerchange", handleControllerChange);
-  };
+  return cleanup;
 }

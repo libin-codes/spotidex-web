@@ -1,12 +1,13 @@
-import { readFileSync, existsSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { build as viteBuild } from "vite";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = resolve(THIS_DIR, "..");
-const PUBLIC_DIR = resolve(FRONTEND_DIR, "public");
 
 const PNG_SIGNATURE = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -178,9 +179,30 @@ type WebManifest = {
   icons: WebManifestIcon[];
 };
 
-describe("PWA manifest, HTML metadata, and binary PNG icons", () => {
-  it("ships a valid standalone manifest.webmanifest with standard and maskable PNG icons", () => {
-    const manifestPath = resolve(PUBLIC_DIR, "manifest.webmanifest");
+describe("Built production bundle PWA manifest, HTML metadata, and binary PNG icons", () => {
+  let builtOutDir = "";
+
+  beforeAll(async () => {
+    builtOutDir = mkdtempSync(join(tmpdir(), "spotidex-pwa-assets-build-"));
+    await viteBuild({
+      root: FRONTEND_DIR,
+      configFile: resolve(FRONTEND_DIR, "vite.config.ts"),
+      logLevel: "silent",
+      build: {
+        outDir: builtOutDir,
+        emptyOutDir: true,
+      },
+    });
+  }, 20_000);
+
+  afterAll(() => {
+    if (builtOutDir) {
+      rmSync(builtOutDir, { recursive: true, force: true });
+    }
+  });
+
+  it("emits a valid standalone manifest.webmanifest with standard and maskable PNG icons", () => {
+    const manifestPath = resolve(builtOutDir, "manifest.webmanifest");
     expect(existsSync(manifestPath)).toBe(true);
 
     const manifest = JSON.parse(
@@ -219,19 +241,19 @@ describe("PWA manifest, HTML metadata, and binary PNG icons", () => {
       ])
     );
 
-    // Every icon declared in the manifest must exist on disk with matching IHDR dimensions
+    // Every icon declared in the emitted manifest must exist in the built bundle with matching IHDR dimensions
     for (const icon of manifest.icons) {
       expect(icon.src.startsWith("/")).toBe(true);
-      const filePath = resolve(PUBLIC_DIR, icon.src.slice(1));
-      expect(existsSync(filePath), `missing manifest icon ${icon.src}`).toBe(true);
+      const filePath = resolve(builtOutDir, icon.src.slice(1));
+      expect(existsSync(filePath), `missing built manifest icon ${icon.src}`).toBe(true);
 
       const png = decodePng(filePath);
       expect(`${png.width}x${png.height}`).toBe(icon.sizes);
     }
   });
 
-  it("links manifest, 180x180 apple-touch-icon, app title, and theme-color metadata in index.html", () => {
-    const html = readFileSync(resolve(FRONTEND_DIR, "index.html"), "utf-8");
+  it("emits index.html linking manifest, 180x180 apple-touch-icon, app title, and theme-color metadata", () => {
+    const html = readFileSync(resolve(builtOutDir, "index.html"), "utf-8");
     const doc = new DOMParser().parseFromString(html, "text/html");
 
     const manifestLink = doc.querySelector('link[rel="manifest"]');
@@ -257,18 +279,18 @@ describe("PWA manifest, HTML metadata, and binary PNG icons", () => {
     expect(darkThemeColor?.getAttribute("content")).toBe("#070b0a");
   });
 
-  it("provides valid 192x192 and 512x512 standard PNG icons", () => {
-    const icon192 = decodePng(resolve(PUBLIC_DIR, "icons/icon-192.png"));
+  it("emits valid 192x192 and 512x512 standard PNG icons", () => {
+    const icon192 = decodePng(resolve(builtOutDir, "icons/icon-192.png"));
     expect(icon192.width).toBe(192);
     expect(icon192.height).toBe(192);
 
-    const icon512 = decodePng(resolve(PUBLIC_DIR, "icons/icon-512.png"));
+    const icon512 = decodePng(resolve(builtOutDir, "icons/icon-512.png"));
     expect(icon512.width).toBe(512);
     expect(icon512.height).toBe(512);
   });
 
-  it("provides a full-bleed opaque 512x512 maskable PNG icon with emblem inside the 80% safe zone", () => {
-    const maskable = decodePng(resolve(PUBLIC_DIR, "icons/icon-maskable-512.png"));
+  it("emits a full-bleed opaque 512x512 maskable PNG icon with emblem inside the 80% safe zone", () => {
+    const maskable = decodePng(resolve(builtOutDir, "icons/icon-maskable-512.png"));
     expect(maskable.width).toBe(512);
     expect(maskable.height).toBe(512);
     assertFullyOpaque(maskable);
@@ -299,8 +321,8 @@ describe("PWA manifest, HTML metadata, and binary PNG icons", () => {
     expect(brightPixelsOutside).toBe(0);
   });
 
-  it("provides a full-bleed opaque 180x180 apple-touch-icon.png", () => {
-    const appleIcon = decodePng(resolve(PUBLIC_DIR, "apple-touch-icon.png"));
+  it("emits a full-bleed opaque 180x180 apple-touch-icon.png", () => {
+    const appleIcon = decodePng(resolve(builtOutDir, "apple-touch-icon.png"));
     expect(appleIcon.width).toBe(180);
     expect(appleIcon.height).toBe(180);
     assertFullyOpaque(appleIcon);
