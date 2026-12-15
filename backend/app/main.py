@@ -14,8 +14,8 @@ from app.config import Settings
 from app.errors import register_exception_handlers
 from app.logging import configure_logging
 from app.middleware import DynamicCORSMiddleware, RequestContextMiddleware
+from app.services.artifact_store import ArtifactStore
 from app.services.cache import CacheStore, SQLiteCacheStore
-from app.services.cleanup import CleanupManager
 from app.services.download_manager import DownloadManager
 from app.services.downloader import TrackDownloader
 from app.services.event_broker import EventBroker, InMemoryEventBroker
@@ -77,12 +77,13 @@ def create_app(
                     resolved_settings.cache_db_path,
                 )
 
-        cleanup_manager = CleanupManager(
+        artifact_store = ArtifactStore(
             temp_dir=resolved_settings.resolved_temp_dir,
             artifact_ttl_seconds=resolved_settings.artifact_ttl_seconds,
+            clock=clock,
         )
         try:
-            removed_orphans = cleanup_manager.cleanup_orphans()
+            removed_orphans = artifact_store.sweep_orphans()
             if removed_orphans:
                 logger.info("Removed %d orphaned temp director(ies) on startup", removed_orphans)
         except OSError:
@@ -105,7 +106,7 @@ def create_app(
             temp_used_bytes=(
                 disk_probe.temp_used_bytes
                 if disk_probe is not None and disk_probe.temp_used_bytes is not None
-                else cleanup_manager.total_temp_bytes
+                else artifact_store.total_used_bytes
             ),
             disk_free_bytes=(
                 disk_probe.disk_free_bytes
@@ -119,7 +120,7 @@ def create_app(
             else DownloadManager(
                 job_repository=resolved_job_repo,
                 event_broker=resolved_event_broker,
-                cleanup=cleanup_manager,
+                artifact_store=artifact_store,
                 tombstone_ttl_seconds=resolved_settings.job_tombstone_ttl_seconds,
                 track_downloader=track_downloader,
                 source_matcher=source_matcher,
@@ -167,7 +168,7 @@ def create_app(
         )
 
         app.state.cache_store = resolved_cache_store
-        app.state.cleanup_manager = resolved_download_manager.cleanup_manager
+        app.state.artifact_store = resolved_download_manager.artifact_store
         app.state.job_repository = resolved_download_manager.job_repository
         app.state.event_broker = resolved_download_manager.event_broker
         app.state.source_matcher = resolved_download_manager.source_matcher
@@ -191,7 +192,7 @@ def create_app(
             app.state.source_matcher = None
             app.state.event_broker = None
             app.state.job_repository = None
-            app.state.cleanup_manager = None
+            app.state.artifact_store = None
             app.state.rate_limiter = None
 
     application = FastAPI(

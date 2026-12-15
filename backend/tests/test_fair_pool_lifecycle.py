@@ -445,7 +445,7 @@ async def test_single_track_job_makes_prompt_progress_alongside_saturated_large_
 async def test_retry_backoff_releases_global_worker_slot_for_other_jobs(
     tmp_path: Path,
 ) -> None:
-    from app.services.cleanup import CleanupManager
+    from app.services.artifact_store import ArtifactStore
     from app.services.download_manager import DownloadManager
 
     flaky_track = _make_track(501, name="Flaky Song")
@@ -477,7 +477,7 @@ async def test_retry_backoff_releases_global_worker_slot_for_other_jobs(
         max_per_job_concurrent_tracks=1,
     )
     manager = DownloadManager(
-        cleanup=CleanupManager(temp_dir=tmp_path / "tmp"),
+        artifact_store=ArtifactStore(temp_dir=tmp_path / "tmp"),
         settings=settings,
         sleep_fn=_gated_sleep,
         track_downloader=make_stub_downloader(_fake_download),
@@ -595,9 +595,9 @@ async def test_abandoned_in_progress_job_auto_cancels_after_grace_window_and_cle
             assert first_started.is_set()
 
             manager = app.state.download_manager
-            job_dir_str = manager.get_job_dir(job_id)
-            assert job_dir_str is not None
-            job_dir = Path(job_dir_str)
+            temp_dirs = list((tmp_path / "tmp").glob("spotidex_*"))
+            assert len(temp_dirs) == 1
+            job_dir = temp_dirs[0]
             assert job_dir.is_dir()
 
             # Before grace window elapses (119s < 120s), job MUST remain downloading
@@ -670,7 +670,7 @@ def test_http_polls_and_websocket_observers_prevent_abandonment_and_completed_jo
         settings=_offline_settings(
             tmp_path,
             abandonment_grace_seconds=120,
-            artifact_ttl_seconds=300,
+            artifact_ttl_seconds=900,
         ),
         spotify_transport=make_mock_spotify_transport(tracks=[in_flight_track, quick_track]),
         track_downloader=make_stub_downloader(_mode_download),
@@ -825,7 +825,7 @@ async def test_graceful_shutdown_cancels_all_tracked_background_tasks_and_sweeps
                     "/download/playlist", json={"spotify_id": slow_playlist.spotify_id}
                 )
                 assert r_slow.status_code == 200
-                slow_job_id = r_slow.json()["job_id"]
+                assert r_slow.json()["job_id"]
 
                 for _ in range(100):
                     if started_active.is_set():
@@ -834,10 +834,8 @@ async def test_graceful_shutdown_cancels_all_tracked_background_tasks_and_sweeps
                 assert started_active.is_set()
 
                 manager = app.state.download_manager
-                for jid in (quick_job_id, slow_job_id):
-                    jdir = manager.get_job_dir(jid)
-                    assert jdir is not None
-                    active_job_dirs.append(Path(jdir))
+                active_job_dirs.extend(temp_root.glob("spotidex_*"))
+                assert len(active_job_dirs) == 2
 
                 # Capture all running background tasks managed by DownloadManager
                 tracked_tasks.extend(manager.worker_pool.worker_tasks)
@@ -931,8 +929,9 @@ async def test_collection_zip_disambiguates_duplicate_sanitized_filenames_determ
                 assert zf.read("LOVE HATE - artist a (4).mp3") == payloads[tracks[3].spotify_id]
 
             # Per-track staging subdirectories are cleaned up after atomic ZIP creation
-            job_dir = Path(app.state.download_manager.get_job_dir(job_id) or "")
-            assert [p.name for p in job_dir.iterdir()] == ["_archive.zip"]
+            job_dirs = list((tmp_path / "tmp").glob("spotidex_*"))
+            assert len(job_dirs) == 1
+            assert [p.name for p in job_dirs[0].iterdir()] == ["_archive.zip"]
     finally:
         track_2_done.set()
 
@@ -999,9 +998,7 @@ async def test_partial_failure_collection_progresses_smoothly_and_still_produces
 async def test_head_is_strictly_read_only_while_get_refreshes_artifact_ttl(
     tmp_path: Path,
 ) -> None:
-    from app.services.cleanup import CleanupManager
-    from app.services.download_manager import DownloadManager
-
+    clock = _ManualClock(initial=5000.0)
     t1 = _make_track(940, name="Head ReadOnly Track")
     t2 = _make_track(941, name="Get Refresh Track")
     t_busy = _make_track(942, name="In Flight Track")
@@ -1024,18 +1021,16 @@ async def test_head_is_strictly_read_only_while_get_refreshes_artifact_ttl(
             return
         _write_fake_mp3(track, output_dir, payload=b"ID3" + b"X" * 2048)
 
-    settings = _offline_settings(tmp_path)
-    cleanup = CleanupManager(temp_dir=tmp_path / "tmp", artifact_ttl_seconds=0.14)
-    manager = DownloadManager(
-        cleanup=cleanup,
-        settings=settings,
-        tombstone_ttl_seconds=30.0,
-        track_downloader=make_stub_downloader(_download),
-    )
     app = create_app(
-        settings=settings,
-        download_manager=manager,
+        settings=_offline_settings(
+            tmp_path,
+            artifact_ttl_seconds=300,
+            job_tombstone_ttl_seconds=300,
+            abandonment_grace_seconds=600,
+        ),
         spotify_transport=make_mock_spotify_transport(tracks=[t1, t2, t_busy]),
+        track_downloader=make_stub_downloader(_download),
+        clock=clock,
     )
 
     try:
@@ -1045,6 +1040,9 @@ async def test_head_is_strictly_read_only_while_get_refreshes_artifact_ttl(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client,
         ):
+            manager = app.state.download_manager
+            artifact_store = app.state.artifact_store
+
             # 1. HEAD returns 404 on unknown job and 409 on in-progress job
             assert (await client.head("/download/missing-job/file")).status_code == 404
 
@@ -1058,17 +1056,17 @@ async def test_head_is_strictly_read_only_while_get_refreshes_artifact_ttl(
             await client.delete(f"/download/{busy_job_id}")
             busy_release.set()
 
-            # 2. Repeated HEAD requests must NEVER mutate expires_at or extend the TTL
+            # 2. Repeated HEAD requests must NEVER mutate expires_at or extend the 5-minute TTL
             r1 = await client.post("/download/track", json={"spotify_id": t1.spotify_id})
             job_1 = r1.json()["job_id"]
             done_1 = await _wait_for_status(client, job_1, {DownloadStatus.COMPLETED.value})
             initial_expires_1 = done_1["expires_at"]
             assert isinstance(initial_expires_1, str)
 
-            # total_temp_bytes reports live Artifact size on disk
-            assert cleanup.total_temp_bytes() == 2051
+            # total_used_bytes reports live Artifact size on disk
+            assert artifact_store.total_used_bytes() == 2051
 
-            await asyncio.sleep(0.05)
+            clock.advance(120.0)
             head_1 = await client.head(f"/download/{job_1}/file")
             assert head_1.status_code == 200
             assert head_1.content == b""
@@ -1078,26 +1076,26 @@ async def test_head_is_strictly_read_only_while_get_refreshes_artifact_ttl(
             assert head_1.headers["x-content-type-options"] == "nosniff"
             assert head_1.headers["cache-control"] == "private, no-store"
             assert manager.get_job(job_1) is not None
-            assert manager.get_job(job_1).expires_at == initial_expires_1  # type: ignore[union-attr]
+            assert manager.get_job(job_1).expires_at == initial_expires_1
 
-            await asyncio.sleep(0.05)
+            clock.advance(120.0)
             head_2 = await client.head(f"/download/{job_1}/file")
             assert head_2.status_code == 200
-            assert manager.get_job(job_1).expires_at == initial_expires_1  # type: ignore[union-attr]
+            assert manager.get_job(job_1).expires_at == initial_expires_1
 
-            # Wait past original 0.14s TTL: HEAD did NOT extend it -> now 410 Gone
-            await asyncio.sleep(0.08)
+            # Crossing original 300s TTL: HEAD did NOT extend it -> now 410 Gone
+            clock.advance(60.0)
             expired_head = await client.head(f"/download/{job_1}/file")
             assert expired_head.status_code == 410
-            assert cleanup.total_temp_bytes() == 0
+            assert artifact_store.total_used_bytes() == 0
 
-            # 3. GET refreshes expires_at and extends the Artifact TTL
+            # 3. GET refreshes expires_at and extends the 5-minute Artifact TTL
             r2 = await client.post("/download/track", json={"spotify_id": t2.spotify_id})
             job_2 = r2.json()["job_id"]
             done_2 = await _wait_for_status(client, job_2, {DownloadStatus.COMPLETED.value})
             initial_expires_2 = str(done_2["expires_at"])
 
-            await asyncio.sleep(0.08)
+            clock.advance(200.0)
             get_res = await client.get(f"/download/{job_2}/file")
             assert get_res.status_code == 200
             assert len(get_res.content) == 2051
@@ -1105,10 +1103,14 @@ async def test_head_is_strictly_read_only_while_get_refreshes_artifact_ttl(
             assert refreshed_job_2 is not None and refreshed_job_2.expires_at is not None
             assert refreshed_job_2.expires_at > initial_expires_2
 
-            # At 0.17s total (> original 0.14s TTL, < 0.14s since GET), Artifact is STILL live!
-            await asyncio.sleep(0.09)
+            # At 400s total (> original 300s TTL, 200s since GET < 300s), Artifact is STILL live!
+            clock.advance(200.0)
             still_alive = await client.head(f"/download/{job_2}/file")
             assert still_alive.status_code == 200
+
+            # Crossing 300s since GET expires it cleanly
+            clock.advance(100.0)
+            assert (await client.head(f"/download/{job_2}/file")).status_code == 410
     finally:
         busy_release.set()
 
@@ -1164,9 +1166,7 @@ async def _run_pausing_asgi_file_get(
 async def test_mid_stream_transfer_refcounting_defers_cleanup_until_all_streams_end_or_disconnect(
     tmp_path: Path,
 ) -> None:
-    from app.services.cleanup import CleanupManager
-    from app.services.download_manager import DownloadManager
-
+    clock = _ManualClock(initial=8000.0)
     # Multi-chunk MP3 payload (> 192 KiB -> multiple 64 KiB chunks in Starlette FileResponse)
     large_payload = b"ID3" + (b"SPOTIDEX" * 32_768)
     t_slow = _make_track(950, name="Slow Mobile Stream")
@@ -1180,32 +1180,31 @@ async def test_mid_stream_transfer_refcounting_defers_cleanup_until_all_streams_
         on_progress(97.0)
         _write_fake_mp3(track, output_dir, payload=large_payload)
 
-    settings = _offline_settings(tmp_path)
-    cleanup = CleanupManager(temp_dir=tmp_path / "tmp", artifact_ttl_seconds=0.06)
-    manager = DownloadManager(
-        cleanup=cleanup,
-        settings=settings,
-        tombstone_ttl_seconds=30.0,
-        track_downloader=make_stub_downloader(_large_download),
-    )
     app = create_app(
-        settings=settings,
-        download_manager=manager,
+        settings=_offline_settings(
+            tmp_path,
+            artifact_ttl_seconds=300,
+            job_tombstone_ttl_seconds=300,
+        ),
         spotify_transport=make_mock_spotify_transport(tracks=[t_slow, t_drop]),
+        track_downloader=make_stub_downloader(_large_download),
+        clock=clock,
     )
 
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
     ):
+        artifact_store = app.state.artifact_store
+
         # --- Scenario A: Two concurrent transfers survive TTL expiry, clean up when last ends ---
         r1 = await client.post("/download/track", json={"spotify_id": t_slow.spotify_id})
         job_1 = r1.json()["job_id"]
         await _wait_for_status(client, job_1, {DownloadStatus.COMPLETED.value})
 
-        dir_1_str = manager.get_job_dir(job_1)
-        assert dir_1_str is not None
-        dir_1 = Path(dir_1_str)
+        dirs_1 = list((tmp_path / "tmp").glob("spotidex_*"))
+        assert len(dirs_1) == 1
+        dir_1 = dirs_1[0]
         assert dir_1.is_dir()
 
         s1_paused, s1_resume = asyncio.Event(), asyncio.Event()
@@ -1222,22 +1221,22 @@ async def test_mid_stream_transfer_refcounting_defers_cleanup_until_all_streams_
             )
         )
         await asyncio.wait_for(asyncio.gather(s1_paused.wait(), s2_paused.wait()), timeout=2.0)
-        assert cleanup.active_transfer_count(job_1) == 2
+        assert artifact_store.active_transfer_count(job_1) == 2
 
-        # Wait past the 0.06s Artifact TTL while BOTH transfers are paused mid-stream
-        await asyncio.sleep(0.12)
-        assert dir_1.is_dir()
-        assert cleanup.active_transfer_count(job_1) == 2
-        # New requests see 410 Gone once TTL expired, while in-flight streams stay protected
+        # Advance past the 5-minute Artifact TTL while BOTH transfers are paused mid-stream
+        clock.advance(301.0)
+        # New requests immediately see 410 Gone once TTL expired, while in-flight streams stay safe
         assert (await client.head(f"/download/{job_1}/file")).status_code == 410
         assert (await client.get(f"/download/{job_1}/file")).status_code == 410
+        assert dir_1.is_dir()
+        assert artifact_store.active_transfer_count(job_1) == 2
 
         # Finish Transfer 1 -> Transfer 2 still holds refcount=1, so file stays on disk!
         s1_resume.set()
         code_1, body_1 = await asyncio.wait_for(t1_task, timeout=2.0)
         assert code_1 == 200
         assert body_1 == large_payload
-        assert cleanup.active_transfer_count(job_1) == 1
+        assert artifact_store.active_transfer_count(job_1) == 1
         assert dir_1.is_dir()
 
         # Finish Transfer 2 -> refcount drops to 0, deferred deletion removes dir immediately!
@@ -1245,9 +1244,9 @@ async def test_mid_stream_transfer_refcounting_defers_cleanup_until_all_streams_
         code_2, body_2 = await asyncio.wait_for(t2_task, timeout=2.0)
         assert code_2 == 200
         assert body_2 == large_payload
-        assert cleanup.active_transfer_count(job_1) == 0
+        assert artifact_store.active_transfer_count(job_1) == 0
         assert not dir_1.exists()
-        assert manager.get_job_dir(job_1) is None
+        assert artifact_store.is_expired(job_1)
 
         # Job entered tombstone: /file returns 410, status returns compacted tombstone
         assert (await client.get(f"/download/{job_1}/file")).status_code == 410
@@ -1260,9 +1259,9 @@ async def test_mid_stream_transfer_refcounting_defers_cleanup_until_all_streams_
         job_2 = r2.json()["job_id"]
         await _wait_for_status(client, job_2, {DownloadStatus.COMPLETED.value})
 
-        dir_2_str = manager.get_job_dir(job_2)
-        assert dir_2_str is not None
-        dir_2 = Path(dir_2_str)
+        dirs_2 = list((tmp_path / "tmp").glob("spotidex_*"))
+        assert len(dirs_2) == 1
+        dir_2 = dirs_2[0]
 
         drop_paused, drop_resume = asyncio.Event(), asyncio.Event()
         drop_task = asyncio.create_task(
@@ -1275,18 +1274,18 @@ async def test_mid_stream_transfer_refcounting_defers_cleanup_until_all_streams_
             )
         )
         await asyncio.wait_for(drop_paused.wait(), timeout=2.0)
-        assert cleanup.active_transfer_count(job_2) == 1
+        assert artifact_store.active_transfer_count(job_2) == 1
 
-        # Wait past TTL while paused, then disconnect mid-stream
-        await asyncio.sleep(0.12)
+        # Advance past 5-minute TTL while paused, then disconnect mid-stream
+        clock.advance(301.0)
         assert dir_2.is_dir()
         drop_resume.set()
         with pytest.raises(ConnectionResetError):
             await asyncio.wait_for(drop_task, timeout=2.0)
 
-        assert cleanup.active_transfer_count(job_2) == 0
+        assert artifact_store.active_transfer_count(job_2) == 0
         assert not dir_2.exists()
-        assert cleanup.total_temp_bytes() == 0
+        assert artifact_store.total_used_bytes() == 0
         assert (await client.get(f"/download/{job_2}/file")).status_code == 410
 
 

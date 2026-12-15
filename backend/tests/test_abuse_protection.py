@@ -724,13 +724,13 @@ async def test_disk_circuit_breaker_trips_on_temp_budget_and_low_free_space_and_
         assert recovered_b.status_code == 200
 
 
-async def test_disk_circuit_breaker_uses_readiness_probe_and_real_cleanup_temp_usage(
+async def test_disk_circuit_breaker_uses_readiness_probe_and_real_artifact_temp_usage(
     tmp_path: Path,
 ) -> None:
     import asyncio
 
     from app.models import DownloadStatus
-    from app.services.cleanup import CleanupManager
+    from app.services.artifact_store import ArtifactStore
     from app.services.download_manager import DownloadManager
 
     mib = 1024 * 1024
@@ -770,16 +770,22 @@ async def test_disk_circuit_breaker_uses_readiness_probe_and_real_cleanup_temp_u
         allowed = await client.post("/download/track", json={"spotify_id": track_next.spotify_id})
         assert allowed.status_code == 200
 
-    # 2. Verify real CleanupManager.total_temp_bytes() trips budget and recovers after expiry
+    # 2. Verify real ArtifactStore.total_used_bytes() trips budget and recovers after TTL expiry
+    clock = _ManualClock(initial=4000.0)
     settings = _offline_settings(tmp_path / "real")
-    cleanup = CleanupManager(temp_dir=tmp_path / "real" / "tmp", artifact_ttl_seconds=300)
+    artifact_store = ArtifactStore(
+        temp_dir=tmp_path / "real" / "tmp",
+        artifact_ttl_seconds=300,
+        clock=clock,
+    )
     manager = DownloadManager(
-        cleanup=cleanup,
+        artifact_store=artifact_store,
         settings=settings,
         max_temp_disk_mb=1,
         min_free_disk_mb=1,
         disk_probe=DiskUsageProbe(disk_free_bytes=lambda _path: 512 * mib),
         track_downloader=make_stub_downloader(_one_mib_download),
+        clock=clock,
     )
     app_real = create_app(
         settings=settings,
@@ -802,16 +808,16 @@ async def test_disk_circuit_breaker_uses_readiness_probe_and_real_cleanup_temp_u
                 break
             await asyncio.sleep(0.01)
 
-        assert cleanup.total_temp_bytes() >= mib
+        assert artifact_store.total_used_bytes() >= mib
 
         # Real 1 MiB Artifact on disk trips the 1 MiB temp-disk circuit breaker
         tripped = await client.post("/download/track", json={"spotify_id": track_next.spotify_id})
         assert tripped.status_code == 503
         assert tripped.json()["code"] == "disk_budget_exceeded"
 
-        # Removing the expired Artifact frees disk usage -> circuit breaker immediately recovers
-        manager.remove_job_dir(job_1)
-        assert cleanup.total_temp_bytes() == 0
+        # Expiring the Artifact via monotonic clock frees disk usage -> circuit breaker recovers
+        clock.advance(300.0)
+        assert artifact_store.total_used_bytes() == 0
         recovered = await client.post("/download/track", json={"spotify_id": track_next.spotify_id})
         assert recovered.status_code == 200
 
