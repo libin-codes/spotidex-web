@@ -83,10 +83,8 @@ class _TrackedFileResponse(FileResponse):
             self._on_release()
 
 
-def _artifact_headers(job_type: DownloadJobType, filename: str) -> dict[str, str]:
-    fallback = (
-        "spotidex-download.mp3" if job_type == DownloadJobType.TRACK else "spotidex-download.zip"
-    )
+def _artifact_headers(media_type: str, filename: str) -> dict[str, str]:
+    fallback = "spotidex-download.mp3" if media_type == "audio/mpeg" else "spotidex-download.zip"
     return {
         "Content-Disposition": _build_content_disposition(filename, fallback=fallback),
         "X-Content-Type-Options": "nosniff",
@@ -96,28 +94,28 @@ def _artifact_headers(job_type: DownloadJobType, filename: str) -> dict[str, str
 
 def _build_head_file_response(manager: DownloadManager, job_id: str) -> FileResponse:
     bind_job_id(job_id)
-    prepared = manager.inspect_file_serve(job_id)
+    artifact = manager.inspect_file_serve(job_id)
     return FileResponse(
-        path=str(prepared.file_path),
-        media_type=prepared.media_type,
-        headers=_artifact_headers(prepared.job.type, prepared.filename),
-        stat_result=prepared.stat_result,
+        path=str(artifact.file_path),
+        media_type=artifact.media_type,
+        headers=_artifact_headers(artifact.media_type, artifact.filename),
+        stat_result=artifact.stat_result,
     )
 
 
 def _build_get_file_response(manager: DownloadManager, job_id: str) -> FileResponse:
     bind_job_id(job_id)
-    prepared, release = manager.acquire_file_serve(job_id)
+    transfer = manager.acquire_file_serve(job_id)
     try:
         return _TrackedFileResponse(
-            path=str(prepared.file_path),
-            on_release=release,
-            media_type=prepared.media_type,
-            headers=_artifact_headers(prepared.job.type, prepared.filename),
-            stat_result=prepared.stat_result,
+            path=str(transfer.file_path),
+            on_release=transfer.release,
+            media_type=transfer.media_type,
+            headers=_artifact_headers(transfer.media_type, transfer.filename),
+            stat_result=transfer.stat_result,
         )
     except Exception:
-        release()
+        transfer.release()
         raise
 
 

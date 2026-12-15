@@ -19,8 +19,6 @@ from app.models import (
     TrackDownloadStatus,
     TrackModel,
 )
-from app.services.cleanup import CleanupManager
-from app.services.download_manager import DownloadManager
 from app.services.downloader import _sanitize_filename_part
 from app.services.event_broker import EventBroker, InMemoryEventBroker
 from app.services.job_store import InMemoryJobRepository, JobRepository
@@ -556,9 +554,9 @@ def test_delete_cancels_in_flight_job_notifies_subscribers_and_stops_remaining_t
             job_id = post_res.json()["job_id"]
             assert first_started.wait(timeout=2.0)
 
-            job_dir_str = app.state.download_manager.get_job_dir(job_id)
-            assert job_dir_str is not None
-            job_dir = Path(job_dir_str)
+            temp_dirs = list((tmp_path / "tmp").glob("spotidex_*"))
+            assert len(temp_dirs) == 1
+            job_dir = temp_dirs[0]
             assert job_dir.is_dir()
 
             with (
@@ -671,21 +669,21 @@ def test_completed_job_tombstone_returns_410_then_fully_evicts_from_ram(
         on_progress(97.0)
         _write_fake_mp3(track, output_dir)
 
-    repo = InMemoryJobRepository()
+    clock = _ManualClock()
+    repo = InMemoryJobRepository(clock=clock)
     broker = InMemoryEventBroker()
-    cleanup = CleanupManager(temp_dir=tmp_path / "tmp", artifact_ttl_seconds=0.05)
-    manager = DownloadManager(
-        job_repository=repo,
-        event_broker=broker,
-        cleanup=cleanup,
-        tombstone_ttl_seconds=0.25,
-        track_downloader=make_stub_downloader(_instant_download),
-    )
     track = _sample_track()
     app = create_app(
-        settings=_offline_settings(tmp_path),
-        download_manager=manager,
+        settings=_offline_settings(
+            tmp_path,
+            artifact_ttl_seconds=300,
+            job_tombstone_ttl_seconds=300,
+        ),
+        job_repository=repo,
+        event_broker=broker,
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_instant_download),
+        clock=clock,
     )
 
     with TestClient(app) as client:
@@ -706,12 +704,14 @@ def test_completed_job_tombstone_returns_410_then_fully_evicts_from_ram(
         assert live_status.status_code == 200
         assert len(live_status.json()["tracks"]) == 1
         assert client.get(f"/download/{job_id}/file").status_code == 200
+        assert len(list((tmp_path / "tmp").glob("spotidex_*"))) == 1
 
-        # Wait for Artifact TTL to expire into the tombstone window
+        # Advance monotonic clock past 5-minute Artifact TTL -> proactively expires into tombstone
+        clock.advance(300.0)
         deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and manager.get_job_dir(job_id) is not None:
+        while time.monotonic() < deadline and list((tmp_path / "tmp").glob("spotidex_*")):
             time.sleep(0.01)
-        assert manager.get_job_dir(job_id) is None
+        assert list((tmp_path / "tmp").glob("spotidex_*")) == []
 
         # During tombstone window: GET/HEAD /file return 410 Gone, WS closes 4004
         expired_file = client.get(f"/download/{job_id}/file")
@@ -734,11 +734,8 @@ def test_completed_job_tombstone_returns_410_then_fully_evicts_from_ram(
         assert tombstone_status.json()["status"] == "completed"
         assert tombstone_status.json()["tracks"] == []
 
-        # Wait for proactive background tombstone eviction timer to free all RAM
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and repo.stored_job_count() > 0:
-            time.sleep(0.02)
-
+        # Advance monotonic clock past 5-minute tombstone TTL -> fully evicted from RAM
+        clock.advance(300.0)
         assert repo.stored_job_count() == 0
         assert broker.tracked_job_count() == 0
 
@@ -759,7 +756,6 @@ def test_failed_and_cancelled_jobs_retain_tombstone_then_evict_from_ram(
     clock = _ManualClock()
     repo = InMemoryJobRepository(clock=clock)
     broker = InMemoryEventBroker()
-    cleanup = CleanupManager(temp_dir=tmp_path / "tmp", artifact_ttl_seconds=300)
     fail_track = _sample_track(FAIL_TRACK_ID, "Failing Track")
     cancel_track = _sample_track(CANCEL_TRACK_ID, "Cancelling Track")
 
@@ -776,17 +772,17 @@ def test_failed_and_cancelled_jobs_retain_tombstone_then_evict_from_ram(
         started_cancel.set()
         release_cancel.wait(timeout=5.0)
 
-    manager = DownloadManager(
+    app = create_app(
+        settings=_offline_settings(
+            tmp_path,
+            artifact_ttl_seconds=300,
+            job_tombstone_ttl_seconds=300,
+        ),
         job_repository=repo,
         event_broker=broker,
-        cleanup=cleanup,
-        tombstone_ttl_seconds=300.0,
-        track_downloader=make_stub_downloader(_mode_download),
-    )
-    app = create_app(
-        settings=_offline_settings(tmp_path),
-        download_manager=manager,
         spotify_transport=make_mock_spotify_transport(tracks=[fail_track, cancel_track]),
+        track_downloader=make_stub_downloader(_mode_download),
+        clock=clock,
     )
 
     with TestClient(app) as client:

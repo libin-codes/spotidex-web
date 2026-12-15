@@ -15,8 +15,8 @@ from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP
 from app.config import Settings
 from app.main import create_app
 from app.models import DownloadJobType, DownloadStatus, TrackModel
+from app.services.artifact_store import ArtifactStore
 from app.services.cache import SQLiteCacheStore
-from app.services.cleanup import CleanupManager
 from app.services.download_manager import DownloadManager
 from app.services.downloader import (
     AudioDownloadTimeoutError,
@@ -644,7 +644,7 @@ async def test_download_manager_retries_transient_errors_with_jittered_backoff_a
         ytdlp_runner=flaky_ytdlp,
     )
     manager = DownloadManager(
-        cleanup=CleanupManager(temp_dir=tmp_path / "tmp"),
+        artifact_store=ArtifactStore(temp_dir=tmp_path / "tmp"),
         track_downloader=downloader,
         max_retries=3,
         retry_base_delay_seconds=1.0,
@@ -695,7 +695,7 @@ async def test_download_manager_fails_fast_on_permanent_errors_and_sanitizes_cli
         ytdlp_runner=unavailable_ytdlp,
     )
     manager = DownloadManager(
-        cleanup=CleanupManager(temp_dir=tmp_path / "tmp"),
+        artifact_store=ArtifactStore(temp_dir=tmp_path / "tmp"),
         track_downloader=downloader,
         max_retries=3,
         sleep_fn=fake_sleep,
@@ -754,7 +754,7 @@ async def test_download_manager_marks_failed_with_sanitized_timeout_after_exhaus
         ytdlp_runner=always_timeout_ytdlp,
     )
     manager = DownloadManager(
-        cleanup=CleanupManager(temp_dir=tmp_path / "tmp"),
+        artifact_store=ArtifactStore(temp_dir=tmp_path / "tmp"),
         track_downloader=downloader,
         max_retries=3,
         retry_base_delay_seconds=1.0,
