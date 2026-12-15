@@ -8,7 +8,7 @@ Read these before acting in their area:
 - **`GLOSSARY.md`** — when naming domain concepts (`Track`, `Collection`, `Source Match`, `Download Job`, `Track Task`, `Artifact`). Follow `docs/agents/domain.md`.
 - **`docs/adr/0001-ephemeral-artifacts-metadata-cache-only.md`** — before changing caching or Artifact storage (MP3/ZIP Artifacts stay strictly ephemeral; SQLite caches only Spotify metadata and Source Matches).
 - **`docs/adr/0002-single-node-orchestration-with-seams.md`** — before changing orchestration, concurrency, rate limiting, or scaling (single-replica invariant behind `CacheStore`, `JobRepository`, `EventBroker`, `RateLimiter` protocols).
-- **`docs/deployment.md`** — when editing Dockerfiles, `Caddyfile`, Compose files, `.env.example`, or hosting setups (single-host VPS + Caddy and split-origin Vercel + Docker PaaS).
+- **`docs/deployment.md`** — when editing Dockerfiles, `Caddyfile`, `frontend/vercel.json`, Compose files, `.env.example`, or PWA/hosting headers (single-host VPS + Caddy and split-origin Vercel + Docker PaaS).
 - **`PRODUCT.md`** — before adding UI controls or changing user-facing scope.
 - **`docs/agents/issue-tracker.md`** & **`docs/agents/triage-labels.md`** — when filing, triaging, or reading GitHub issues (`gh` CLI on `libin-codes/spotidex-web`).
 
@@ -46,13 +46,18 @@ Use `pnpm` inside `frontend/` (`pnpm-lock.yaml` is canonical).
 
 ```bash
 cd frontend && pnpm install --frozen-lockfile
-cd frontend && pnpm run dev          # Vite dev server (:5173, proxies /api -> VITE_PROXY_TARGET)
-cd frontend && pnpm run build        # tsc -b && vite build
-cd frontend && pnpm run lint         # ESLint (note: pre-existing react-refresh warnings in generated src/components/ui/*)
+cd frontend && pnpm run dev             # Vite dev server (:5173, proxies /api -> VITE_PROXY_TARGET)
+cd frontend && pnpm run test            # Offline Vitest suite (jsdom: PWA SW/update lifecycle, theme-color, icons)
+cd frontend && pnpm run build           # tsc -b && vite build (stamps content hash into dist/sw.js)
+cd frontend && pnpm run generate:icons  # Regenerate deterministic PNG PWA icons from public/favicon.svg
+cd frontend && pnpm run lint            # ESLint (note: pre-existing react-refresh warnings in generated src/components/ui/*)
 ```
+
+CI runs `pnpm run build` and `pnpm run test` on every push/PR.
 
 - API layer lives in `frontend/src/api/` (`client.ts`, `websocket.ts`, `types.ts`, `parse-url.ts`). Download endpoints submit Spotify IDs only (never client-supplied Track metadata).
 - `VITE_API_BASE_URL` defaults to `/api` (same-origin); setting an absolute `https://...` origin automatically derives `wss://` for WebSockets and Artifact download URLs.
+- **PWA shell & ADR-0001 pass-through**: `public/sw.js` precaches only `/offline.html` for failed top-level navigations and leaves `/api/*`, WebSockets, and ephemeral MP3/ZIP Artifacts untouched; `src/hooks/use-pwa-update.ts` defers reload prompts while a Download Job is active. Keep `/sw.js` and `/manifest.webmanifest` on `Cache-Control: no-cache` and excluded from SPA rewrites (see `docs/deployment.md`).
 
 ## Containers & Operations
 

@@ -1,5 +1,8 @@
+import fnmatch
 import json
 import re
+import struct
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -143,6 +146,187 @@ def test_frontend_env_example_and_vercel_config() -> None:
     assert any(r.get("destination") == "/index.html" for r in rewrites)
 
 
+def _vercel_source_matches(source: str, path: str) -> bool:
+    if "(" in source:
+        return re.fullmatch(source, path) is not None
+    return source == path
+
+
+def _resolve_vercel_headers(vercel: dict[str, Any], path: str) -> dict[str, str]:
+    resolved: dict[str, str] = {}
+    for rule in vercel.get("headers", []):
+        if _vercel_source_matches(str(rule["source"]), path):
+            for header in rule.get("headers", []):
+                resolved[str(header["key"]).lower()] = str(header["value"])
+    return resolved
+
+
+def test_vercel_config_excludes_pwa_assets_and_sets_no_cache_headers() -> None:
+    vercel = json.loads((FRONTEND_DIR / "vercel.json").read_text(encoding="utf-8"))
+
+    spa_rewrites = [r for r in vercel.get("rewrites", []) if r.get("destination") == "/index.html"]
+    assert len(spa_rewrites) == 1, "Expected a single SPA fallback rewrite to /index.html"
+    spa_pattern = str(spa_rewrites[0]["source"])
+
+    # Static and PWA root assets must bypass the SPA /index.html catch-all rewrite
+    for excluded_path in (
+        "/sw.js",
+        "/manifest.webmanifest",
+        "/offline.html",
+        "/apple-touch-icon.png",
+        "/icons/icon-192.png",
+        "/icons/icon-512.png",
+        "/icons/icon-maskable-512.png",
+        "/assets/index-abc123.js",
+        "/fonts/figtree-latin.woff2",
+        "/favicon.svg",
+        "/icons.svg",
+    ):
+        assert not _vercel_source_matches(spa_pattern, excluded_path), (
+            f"Vercel SPA rewrite must exclude {excluded_path!r}"
+        )
+
+    # Normal application routes must still rewrite to /index.html
+    for spa_path in (
+        "/",
+        "/foo",
+        "/track/4cOdK2wGLETKBW3PvgPWqT",
+        "/playlist/37i9dQZF1DXcBWIGoYBM5M",
+        "/icons-demo",
+    ):
+        assert _vercel_source_matches(spa_pattern, spa_path), (
+            f"Vercel SPA rewrite must match SPA route {spa_path!r}"
+        )
+
+    # Service worker and manifest must always revalidate (never cached immutably)
+    sw_headers = _resolve_vercel_headers(vercel, "/sw.js")
+    assert sw_headers.get("cache-control") == "no-cache"
+    assert "immutable" not in sw_headers.get("cache-control", "")
+
+    manifest_headers = _resolve_vercel_headers(vercel, "/manifest.webmanifest")
+    assert manifest_headers.get("cache-control") == "no-cache"
+    assert "immutable" not in manifest_headers.get("cache-control", "")
+    assert "application/manifest+json" in manifest_headers.get("content-type", "")
+
+    # Hashed Vite build assets remain immutably cached alongside security headers
+    asset_headers = _resolve_vercel_headers(vercel, "/assets/index-abc123.js")
+    assert asset_headers.get("cache-control") == "public, max-age=31536000, immutable"
+    assert asset_headers.get("x-content-type-options") == "nosniff"
+
+
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _read_png_dimensions(path: Path) -> tuple[int, int]:
+    data = path.read_bytes()
+    assert len(data) >= 24, f"{path} is too small to be a valid PNG"
+    assert data[:8] == _PNG_MAGIC, f"{path} does not start with PNG magic bytes"
+    chunk_len, chunk_type = struct.unpack(">I4s", data[8:16])
+    assert chunk_len == 13 and chunk_type == b"IHDR", f"{path} missing valid IHDR chunk"
+    width, height = struct.unpack(">II", data[16:24])
+    return int(width), int(height)
+
+
+class _TagCollector(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, dict[str, str]]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append((tag.lower(), {k.lower(): (v or "") for k, v in attrs}))
+
+
+def test_pwa_root_assets_manifest_schema_and_png_dimensions() -> None:
+    public_dir = FRONTEND_DIR / "public"
+    required_files = (
+        "manifest.webmanifest",
+        "sw.js",
+        "offline.html",
+        "apple-touch-icon.png",
+        "icons/icon-192.png",
+        "icons/icon-512.png",
+        "icons/icon-maskable-512.png",
+    )
+    for rel_path in required_files:
+        file_path = public_dir / rel_path
+        assert file_path.is_file(), f"Missing required PWA root asset: frontend/public/{rel_path}"
+        assert file_path.stat().st_size > 0, f"PWA asset must be non-empty: {rel_path}"
+
+    manifest = json.loads((public_dir / "manifest.webmanifest").read_text(encoding="utf-8"))
+    assert manifest["name"] == "Spotidex"
+    assert manifest["short_name"] == "Spotidex"
+    description = manifest.get("description")
+    assert isinstance(description, str) and len(description.strip()) > 10
+    assert manifest["display"] == "standalone"
+    assert manifest["start_url"] == "/"
+    assert manifest["scope"] == "/"
+    assert manifest["background_color"] == "#070b0a"
+    assert manifest["theme_color"] == "#070b0a"
+
+    icons = manifest.get("icons", [])
+    assert isinstance(icons, list) and icons, "manifest.webmanifest must declare icons"
+    declared_icons = {
+        (icon.get("src"), icon.get("sizes"), icon.get("type"), icon.get("purpose"))
+        for icon in icons
+    }
+    for required_icon in (
+        ("/icons/icon-192.png", "192x192", "image/png", "any"),
+        ("/icons/icon-512.png", "512x512", "image/png", "any"),
+        ("/icons/icon-maskable-512.png", "512x512", "image/png", "maskable"),
+    ):
+        assert required_icon in declared_icons, (
+            f"manifest.webmanifest missing required icon entry {required_icon!r}"
+        )
+
+    # Every icon declared in the manifest must be a real PNG with matching binary IHDR dimensions
+    for icon in icons:
+        src = str(icon["src"])
+        assert src.startswith("/"), f"Manifest icon src must be root-relative: {src!r}"
+        icon_path = public_dir / src.lstrip("/")
+        assert icon_path.is_file(), f"Manifest references missing icon file: {src!r}"
+        width, height = _read_png_dimensions(icon_path)
+        assert f"{width}x{height}" == icon["sizes"], (
+            f"Icon {src!r} binary IHDR dimensions {width}x{height} != declared {icon['sizes']!r}"
+        )
+
+    assert _read_png_dimensions(public_dir / "apple-touch-icon.png") == (180, 180)
+
+    # Offline fallback must be self-contained (zero external stylesheet/script/image fetches)
+    offline_parser = _TagCollector()
+    offline_parser.feed((public_dir / "offline.html").read_text(encoding="utf-8"))
+    assert not [attrs for tag, attrs in offline_parser.tags if tag == "link" and attrs.get("href")]
+    assert not [attrs for tag, attrs in offline_parser.tags if tag == "script" and attrs.get("src")]
+    assert not [attrs for tag, attrs in offline_parser.tags if tag == "img" and attrs.get("src")]
+
+
+def test_frontend_index_html_links_pwa_manifest_and_apple_touch_icon() -> None:
+    index_path = FRONTEND_DIR / "index.html"
+    assert index_path.is_file(), "frontend/index.html must exist"
+
+    parser = _TagCollector()
+    parser.feed(index_path.read_text(encoding="utf-8"))
+
+    links = [attrs for tag, attrs in parser.tags if tag == "link"]
+    metas = [attrs for tag, attrs in parser.tags if tag == "meta"]
+
+    assert any(
+        link.get("rel") == "manifest" and link.get("href") == "/manifest.webmanifest"
+        for link in links
+    ), "frontend/index.html must link /manifest.webmanifest"
+
+    assert any(
+        link.get("rel") == "apple-touch-icon"
+        and link.get("href") == "/apple-touch-icon.png"
+        and link.get("sizes") == "180x180"
+        for link in links
+    ), "frontend/index.html must link 180x180 /apple-touch-icon.png"
+
+    assert any(
+        meta.get("name") == "viewport" and "viewport-fit=cover" in meta.get("content", "")
+        for meta in metas
+    ), "frontend/index.html viewport meta must include viewport-fit=cover"
+
+
 def test_root_env_example_for_single_host_compose() -> None:
     env_example = REPO_ROOT / ".env.example"
     assert env_example.is_file(), "root .env.example must exist for docker-compose.prod.yml"
@@ -213,6 +397,69 @@ def test_caddyfile_strips_api_prefix_and_serves_spa() -> None:
     assert "trusted_proxies" in text
 
 
+def _parse_caddy_path_matchers(text: str) -> dict[str, list[str]]:
+    matchers: dict[str, list[str]] = {}
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.match(r"^(@[A-Za-z0-9_]+)\s+path\s+(.+)$", line)
+        if match is not None:
+            matchers[match.group(1)] = match.group(2).split()
+    return matchers
+
+
+def _caddy_matcher_matches(patterns: list[str], path: str) -> bool:
+    return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+
+
+def test_caddyfile_sets_no_cache_on_pwa_entry_files_and_scopes_immutable_assets() -> None:
+    text = (REPO_ROOT / "Caddyfile").read_text(encoding="utf-8")
+    matchers = _parse_caddy_path_matchers(text)
+
+    # Collect Cache-Control header rules bound to named matchers
+    cache_control_rules: list[tuple[str, str]] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.match(
+            r'^header\s+(@[A-Za-z0-9_]+)\s+Cache-Control\s+"([^"]+)"$',
+            line,
+        )
+        if match is not None:
+            cache_control_rules.append((match.group(1), match.group(2)))
+
+    assert cache_control_rules, "Caddyfile must configure matcher-scoped Cache-Control headers"
+
+    def cache_controls_for(path: str) -> list[str]:
+        return [
+            value
+            for matcher, value in cache_control_rules
+            if matcher in matchers and _caddy_matcher_matches(matchers[matcher], path)
+        ]
+
+    # /sw.js and /manifest.webmanifest must revalidate and never receive immutable caching
+    for pwa_path in ("/sw.js", "/manifest.webmanifest"):
+        controls = cache_controls_for(pwa_path)
+        assert controls == ["no-cache"], (
+            f"Caddyfile must set Cache-Control 'no-cache' on {pwa_path!r}, got {controls!r}"
+        )
+
+    # /offline.html and /index.html must never receive immutable caching
+    for non_immutable in ("/offline.html", "/index.html", "/"):
+        assert not any("immutable" in c for c in cache_controls_for(non_immutable)), (
+            f"Caddyfile must never apply immutable caching to {non_immutable!r}"
+        )
+
+    # Hashed static bundles and fonts keep immutable long-term caching
+    for immutable_path in ("/assets/index-abc123.js", "/fonts/figtree-latin.woff2"):
+        controls = cache_controls_for(immutable_path)
+        assert any("immutable" in c for c in controls), (
+            f"Caddyfile must keep immutable Cache-Control on {immutable_path!r}"
+        )
+
+
 def test_ci_workflow_runs_backend_and_frontend_quality_gates() -> None:
     ci_path = REPO_ROOT / ".github" / "workflows" / "ci.yml"
     assert ci_path.is_file(), ".github/workflows/ci.yml must exist"
@@ -226,6 +473,7 @@ def test_ci_workflow_runs_backend_and_frontend_quality_gates() -> None:
     steps = frontend["steps"]
     run_cmds = "\n".join(str(step.get("run", "")) for step in steps)
     assert "pnpm install --frozen-lockfile" in run_cmds
+    assert "pnpm run test" in run_cmds
     assert "pnpm run build" in run_cmds
     assert any(str(step.get("with", {}).get("node-version", "")) == "24" for step in steps), (
         "Frontend CI job must use Node.js 24"
@@ -271,6 +519,11 @@ def test_deployment_guide_covers_dual_hosting_and_adrs() -> None:
         "YTDLP_PO_TOKEN",
         "/health",
         "/ready",
+        "PWA",
+        "/sw.js",
+        "/manifest.webmanifest",
+        "/offline.html",
+        "no-cache",
     ):
         assert required_topic in text, f"docs/deployment.md must document {required_topic!r}"
 
@@ -297,6 +550,10 @@ def test_agents_md_reflects_current_architecture_and_conventions() -> None:
         "EventBroker",
         "RateLimiter",
         "pnpm",
+        "pnpm run test",
+        "pnpm run generate:icons",
+        "/sw.js",
+        "/offline.html",
         "uv run pytest",
         "-m live",
         "ruff",

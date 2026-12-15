@@ -13,6 +13,7 @@ Read before configuring any host or orchestrator:
 
 - **Single-replica backend invariant ([ADR-0002](adr/0002-single-node-orchestration-with-seams.md))**: Run **exactly one** backend replica and **one** Uvicorn worker process. Download Job state, WebSocket pub/sub, the fair Track Task worker pool, and per-IP rate limiting live in-process behind protocol seams (`CacheStore`, `JobRepository`, `EventBroker`, `RateLimiter`). Disable horizontal autoscaling on PaaS hosts until distributed implementations are plugged in; running multiple replicas causes `POST /download/*`, `WS /download/{job_id}/status`, and `GET /download/{job_id}/file` requests to land on different instances.
 - **Ephemeral Artifacts, cached metadata only ([ADR-0001](adr/0001-ephemeral-artifacts-metadata-cache-only.md))**: Completed MP3 and ZIP Artifacts live strictly in per-job temporary directories under `/tmp` (or `TEMP_DIR`) and are deleted once `ARTIFACT_TTL_SECONDS` expires and active transfers finish. Only Spotify metadata (Tracks, Collections, search results) and Spotify-to-YouTube Source Matches are stored in the SQLite WAL cache.
+- **PWA hosting & pass-through invariants ([ADR-0001](adr/0001-ephemeral-artifacts-metadata-cache-only.md))**: Both `Caddyfile` and `frontend/vercel.json` must serve PWA root assets (`/manifest.webmanifest`, `/sw.js`, `/offline.html`, `/apple-touch-icon.png`, `/icons/*`) directly without SPA `/index.html` fallback rewrites and return `Cache-Control: no-cache` on `/sw.js` and `/manifest.webmanifest` (keeping `immutable` caching strictly on hashed `/assets/*` and `/fonts/*`). The service worker precaches only `/offline.html` for failed top-level navigations and passes all `/api/*` requests, WebSocket upgrades, and ephemeral MP3/ZIP Artifact downloads straight through to the network.
 
 ---
 
@@ -66,7 +67,7 @@ docker compose -f docker-compose.prod.yml up -d --build
 ```
 
 What `docker-compose.prod.yml` and `Caddyfile` wire up:
-- **`caddy`** builds `frontend/Dockerfile` (`target: production`), serves the built Vite SPA from `/srv`, compresses responses (`zstd`/`gzip`), and uses `handle_path /api/*` to strip `/api` and reverse-proxy HTTP + WebSocket upgrades (`flush_interval -1`) to `backend:8000`.
+- **`caddy`** builds `frontend/Dockerfile` (`target: production`), serves the built Vite SPA and PWA root assets directly from `/srv` via `try_files`, compresses responses (`zstd`/`gzip`), sets `Cache-Control: no-cache` on `/sw.js` and `/manifest.webmanifest` (keeping `immutable` caching scoped to `/assets/*` and `/fonts/*`), and uses `handle_path /api/*` to strip `/api` and reverse-proxy HTTP + WebSocket upgrades (`flush_interval -1`) to `backend:8000`.
 - **`backend`** stays internal to the Compose network (not published directly to the host), enforces `deploy.replicas: 1`, mounts the named `spotidex_cache` volume at `/data` with `CACHE_DB_PATH=/data/spotidex_cache.db`, and starts `caddy` only after `backend` passes its `/health` check.
 
 ### 3. Multi-GB VPS tuning profile (optional)
@@ -127,7 +128,7 @@ AUDIO_BITRATE=192
 
 ### 2. Deploy the frontend on Vercel
 
-- **Root Directory**: `frontend` (`frontend/vercel.json` configures `pnpm install --frozen-lockfile`, `pnpm run build`, `dist`, SPA rewrites, and static asset cache headers).
+- **Root Directory**: `frontend` (`frontend/vercel.json` configures `pnpm install --frozen-lockfile`, `pnpm run build`, `dist`, SPA rewrites excluding PWA root assets `manifest.webmanifest`, `sw.js`, `offline.html`, `apple-touch-icon.png`, and `icons/`, `Cache-Control: no-cache` on `/sw.js` and `/manifest.webmanifest`, `Content-Type: application/manifest+json` on `/manifest.webmanifest`, and immutable caching strictly on `/assets/*`).
 - **Environment Variable** (see `frontend/.env.example`):
 
 ```env
@@ -158,3 +159,4 @@ Datacenter IP ranges occasionally trigger YouTube anti-bot challenges during aud
 3. **Origin & WebSocket enforcement**: Confirm your frontend loads, searches Spotify, and receives live WebSocket progress frames without `403 origin_not_allowed`, while requests from an unlisted `Origin` are rejected.
 4. **Rate-limit IP resolution**: Confirm structured JSON logs record distinct client IPs (not the reverse proxy's internal IP) when `TRUSTED_PROXY_HOPS` is set.
 5. **Graceful restart**: Restart the container (`docker compose -f docker-compose.prod.yml restart backend`) and verify clean `SIGTERM` shutdown logging and preserved SQLite cache under `/data`.
+6. **PWA headers & installability**: Confirm `curl -fsSI https://<site>/sw.js` and `curl -fsSI https://<site>/manifest.webmanifest` return HTTP `200` with `Cache-Control: no-cache` (never `immutable`) and `Content-Type: application/manifest+json` on `/manifest.webmanifest`.

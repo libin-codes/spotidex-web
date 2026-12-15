@@ -45,7 +45,7 @@ jobs:
         run: uv run pytest -v
 
   frontend:
-    name: Frontend typecheck & build
+    name: Frontend typecheck, build & offline tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -72,3 +72,6 @@ jobs:
 
       - name: Typecheck & build
         run: pnpm run build
+
+      - name: Offline Vitest suite
+        run: pnpm run test
