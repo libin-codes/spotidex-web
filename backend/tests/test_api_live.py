@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from app.main import create_app
-from app.models import DownloadStatus, TrackModel
+from app.models import DownloadStatus
 from app.services.spotify import SpotifyService
 from tests.conftest import TEST_ALBUM_ID, TEST_TRACK_ID
 
@@ -57,16 +57,15 @@ async def test_live_api_album(live_spotify_service: SpotifyService) -> None:
 @pytest.mark.asyncio
 async def test_live_api_download_lifecycle(
     live_spotify_service: SpotifyService,
-    test_track_model: TrackModel,
 ) -> None:
     app = create_app(spotify_service=live_spotify_service)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            # 1. Trigger Track Download via API
+            # 1. Trigger Track Download via ID-driven API
             post_response = await client.post(
                 "/download/track",
-                json=test_track_model.model_dump(),
+                json={"spotify_id": TEST_TRACK_ID},
             )
             assert post_response.status_code == 200
             job_id = post_response.json().get("job_id")

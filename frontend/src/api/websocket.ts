@@ -1,3 +1,4 @@
+import { buildWebSocketUrl } from "./client";
 import type { DownloadJob } from "./types";
 
 const MAX_RECONNECT_ATTEMPTS = 3;
@@ -8,8 +9,9 @@ export function connectDownloadProgress(
   onUpdate: (job: DownloadJob) => void,
   onDisconnect?: () => void,
 ): () => void {
-  const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const url = `${protocol}//${window.location.host}/api/download/${jobId}/status`;
+  const url = buildWebSocketUrl(
+    `/download/${encodeURIComponent(jobId)}/status`,
+  );
 
   let ws: WebSocket | null = null;
   let closedByClient = false;
