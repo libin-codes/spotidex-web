@@ -39,7 +39,7 @@ export function useSwipeTabs<T extends string>({
   // Keep scroll position aligned on container resize (e.g. orientation or window resize)
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || typeof ResizeObserver === "undefined") return;
 
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -103,7 +103,7 @@ export function useSwipeTabs<T extends string>({
           isProgrammaticScroll.current = false;
         }, 500);
 
-        container.scrollTo({
+        container.scrollTo?.({
           left: targetScrollLeft,
           behavior: "smooth",
         });

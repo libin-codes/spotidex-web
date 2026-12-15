@@ -13,12 +13,8 @@ export function dedupeTracksById(tracks: TrackModel[]): TrackModel[] {
   return unique;
 }
 
-export function useTrackSelection(ids: string[]) {
-  const uniqueIds = useMemo(() => Array.from(new Set(ids)), [ids]);
-
-  const [selectedIds, setSelectedIds] = useState(
-    () => new Set(uniqueIds),
-  );
+export function useTrackSelection(trackIds: readonly string[]) {
+  const [selectedIds, setSelectedIds] = useState(() => new Set(trackIds));
 
   const toggle = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -36,21 +32,21 @@ export function useTrackSelection(ids: string[]) {
 
   const toggleAll = useCallback(() => {
     setSelectedIds((prev) =>
-      prev.size === uniqueIds.length ? new Set<string>() : new Set(uniqueIds),
+      trackIds.length > 0 && trackIds.every((id) => prev.has(id))
+        ? new Set<string>()
+        : new Set(trackIds),
     );
-  }, [uniqueIds]);
+  }, [trackIds]);
 
   const selectedTrackIds = useMemo(
-    () => uniqueIds.filter((id) => selectedIds.has(id)),
-    [uniqueIds, selectedIds],
+    () => trackIds.filter((id) => selectedIds.has(id)),
+    [trackIds, selectedIds],
   );
 
   return {
     selectedIds,
     selectedTrackIds,
     selectedCount: selectedTrackIds.length,
-    isAllSelected:
-      uniqueIds.length > 0 && selectedTrackIds.length === uniqueIds.length,
     toggle,
     toggleAll,
   };

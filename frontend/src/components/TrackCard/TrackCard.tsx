@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { AlertCircle, Disc3, RotateCcw } from "lucide-react";
+import { Disc3 } from "lucide-react";
 import { DownloadButton } from "@/components/DownloadButton";
+import { ResourceErrorCard } from "@/components/ResourceErrorCard";
 import { useTrack } from "@/hooks/use-track";
 import { useDownload } from "@/hooks/use-download";
 import { useLiquidPointer } from "@/lib/motion";
@@ -45,40 +46,12 @@ export function TrackCard({
 
   if (isError || !track) {
     return (
-      <div className="my-auto mx-auto w-full max-w-[420px]">
-        <div className="lg-surface flex flex-col items-center gap-3 p-6 text-center">
-          <span className="inline-flex size-12 items-center justify-center rounded-full bg-destructive-soft text-destructive">
-            <AlertCircle className="size-6" aria-hidden="true" />
-          </span>
-          <div>
-            <h2 className="text-[18px] font-bold tracking-[-0.02em] text-foreground">
-              Couldn&apos;t load this track
-            </h2>
-            <p className="mt-1 text-[14px] text-muted-foreground">
-              Check your connection or verify the Spotify track link.
-            </p>
-          </div>
-          <div className="mt-2 flex w-full gap-2.5">
-            <button
-              type="button"
-              onClick={() => void refetch()}
-              className="lg-emerald-btn lg-press inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full text-[14.5px] font-semibold cursor-pointer"
-            >
-              <RotateCcw className="size-4" aria-hidden="true" />
-              Try again
-            </button>
-            {onClear && (
-              <button
-                type="button"
-                onClick={onClear}
-                className="lg-glass lg-press inline-flex h-11 flex-1 items-center justify-center rounded-full text-[14.5px] font-semibold text-foreground hover:bg-(--glass-chrome-hover) cursor-pointer"
-              >
-                <span className="relative z-10">Home</span>
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+      <ResourceErrorCard
+        title="Couldn't load this track"
+        description="Check your connection or verify the Spotify track link."
+        onRetry={() => void refetch()}
+        onHome={onClear}
+      />
     );
   }
 

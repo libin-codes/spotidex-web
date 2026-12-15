@@ -24,8 +24,7 @@ import { SpotidexTransportProvider } from "@/contexts/transport-provider";
 import { DownloadButton } from "@/components/DownloadButton";
 import TrackContainerFooter from "@/components/TrackContainer/TrackContainerFooter";
 import { TrackCard } from "@/components/TrackCard/TrackCard";
-import PlaylistCardContent from "@/components/PlaylistCard/PlaylistCardContent";
-import AlbumCardContent from "@/components/AlbumCard/AlbumCardContent";
+import { CollectionCard } from "@/components/CollectionCard/CollectionCard";
 import { useDownload } from "@/hooks/use-download";
 import {
   ARTIFACT_REFRESH_TTL_MS,
@@ -473,24 +472,34 @@ describe("useDownload React adapter & UI caller alignment", () => {
     });
   });
 
-  it("locks TrackItemList checkboxes immediately during submitting in PlaylistCardContent, staying aligned with TrackContainerFooter and onDownloadingChange", async () => {
+  it("locks TrackItemList checkboxes immediately during submitting in CollectionCard (playlist), staying aligned with TrackContainerFooter and onDownloadingChange", async () => {
     const transport = new FakeSpotidexTransport();
+    transport.playlists.set(SAMPLE_PLAYLIST.spotify_id, SAMPLE_PLAYLIST);
     const startDeferred = createDeferred<{ job_id: string }>();
     transport.enqueueStart(startDeferred.promise);
 
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     const downloadingStates: boolean[] = [];
 
     render(
-      <SpotidexTransportProvider transport={transport}>
-        <ThemeProvider defaultTheme="light">
-          <Toaster />
-          <PlaylistCardContent
-            playlist={SAMPLE_PLAYLIST}
-            onDownloadingChange={(value) => downloadingStates.push(value)}
-          />
-        </ThemeProvider>
-      </SpotidexTransportProvider>,
+      <QueryClientProvider client={queryClient}>
+        <SpotidexTransportProvider transport={transport}>
+          <ThemeProvider defaultTheme="light">
+            <Toaster />
+            <CollectionCard
+              kind="playlist"
+              collectionId={SAMPLE_PLAYLIST.spotify_id}
+              onDownloadingChange={(value) => downloadingStates.push(value)}
+            />
+          </ThemeProvider>
+        </SpotidexTransportProvider>
+      </QueryClientProvider>,
     );
+
+    // Wait for Playlist Collection to load via transport
+    await screen.findByRole("heading", { name: SAMPLE_PLAYLIST.name });
 
     // Initially in selection mode: Select all + 2 track checkboxes are interactive
     expect(screen.getAllByRole("checkbox")).toHaveLength(3);
@@ -546,18 +555,18 @@ describe("useDownload React adapter & UI caller alignment", () => {
     expect(await screen.findByText("Too many tracks selected")).toBeTruthy();
   });
 
-  it("drives TrackCard and AlbumCardContent through full Download Job completion, TTL expiry, and reset", async () => {
+  it("drives TrackCard and CollectionCard (album) through full Download Job completion, TTL expiry, and reset", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-01T12:00:00.000Z"));
 
     // 1. TrackCard flow
     const trackTransport = new FakeSpotidexTransport();
+    trackTransport.tracks.set(SAMPLE_TRACK_1.spotify_id, SAMPLE_TRACK_1);
     trackTransport.enqueueStart({ job_id: "job-track-card" });
 
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    queryClient.setQueryData(["track", SAMPLE_TRACK_1.spotify_id], SAMPLE_TRACK_1);
 
     const trackDownloadingStates: boolean[] = [];
 
@@ -571,6 +580,10 @@ describe("useDownload React adapter & UI caller alignment", () => {
         </SpotidexTransportProvider>
       </QueryClientProvider>,
     );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
 
     fireEvent.click(screen.getByRole("button", { name: /Save MP3/i }));
     await act(async () => {
@@ -609,19 +622,27 @@ describe("useDownload React adapter & UI caller alignment", () => {
 
     trackView.unmount();
 
-    // 2. AlbumCardContent flow
+    // 2. CollectionCard (album) flow
     const albumTransport = new FakeSpotidexTransport();
+    albumTransport.albums.set(SAMPLE_ALBUM.spotify_id, SAMPLE_ALBUM);
     albumTransport.enqueueStart({ job_id: "job-album-card" });
     const albumDownloadingStates: boolean[] = [];
 
     render(
-      <SpotidexTransportProvider transport={albumTransport}>
-        <AlbumCardContent
-          album={SAMPLE_ALBUM}
-          onDownloadingChange={(v) => albumDownloadingStates.push(v)}
-        />
-      </SpotidexTransportProvider>,
+      <QueryClientProvider client={queryClient}>
+        <SpotidexTransportProvider transport={albumTransport}>
+          <CollectionCard
+            kind="album"
+            collectionId={SAMPLE_ALBUM.spotify_id}
+            onDownloadingChange={(v) => albumDownloadingStates.push(v)}
+          />
+        </SpotidexTransportProvider>
+      </QueryClientProvider>,
     );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
 
     fireEvent.click(screen.getByRole("button", { name: /Save 2 songs as ZIP/i }));
     await act(async () => {

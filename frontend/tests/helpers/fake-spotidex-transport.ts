@@ -74,6 +74,10 @@ export class FakeSpotidexTransport implements SpotidexTransport {
   readonly polledJobIds: string[] = [];
   readonly probedJobIds: string[] = [];
   readonly subscriptions: FakeWsSubscription[] = [];
+  readonly fetchedTrackIds: string[] = [];
+  readonly fetchedPlaylistIds: string[] = [];
+  readonly fetchedAlbumIds: string[] = [];
+  readonly searchedQueries: string[] = [];
 
   readonly tracks = new Map<string, TrackModel>();
   readonly playlists = new Map<string, PlaylistModel>();
@@ -81,6 +85,11 @@ export class FakeSpotidexTransport implements SpotidexTransport {
   readonly jobs = new Map<string, DownloadJob>();
 
   defaultProbeResult: ArtifactProbeResult = "available";
+  trackHandler?: (trackId: string) => TrackModel | Promise<TrackModel>;
+  playlistHandler?: (
+    playlistId: string,
+  ) => PlaylistModel | Promise<PlaylistModel>;
+  albumHandler?: (albumId: string) => AlbumModel | Promise<AlbumModel>;
   searchHandler: (query: string) => SearchResults | Promise<SearchResults> =
     () => ({ tracks: [], playlists: [], albums: [] });
 
@@ -164,6 +173,10 @@ export class FakeSpotidexTransport implements SpotidexTransport {
   }
 
   async fetchTrack(trackId: string): Promise<TrackModel> {
+    this.fetchedTrackIds.push(trackId);
+    if (this.trackHandler) {
+      return await this.trackHandler(trackId);
+    }
     const track = this.tracks.get(trackId);
     if (!track) {
       throw new ApiError("Track not found", 404, "not_found");
@@ -172,6 +185,10 @@ export class FakeSpotidexTransport implements SpotidexTransport {
   }
 
   async fetchPlaylist(playlistId: string): Promise<PlaylistModel> {
+    this.fetchedPlaylistIds.push(playlistId);
+    if (this.playlistHandler) {
+      return await this.playlistHandler(playlistId);
+    }
     const playlist = this.playlists.get(playlistId);
     if (!playlist) {
       throw new ApiError("Playlist not found", 404, "not_found");
@@ -180,6 +197,10 @@ export class FakeSpotidexTransport implements SpotidexTransport {
   }
 
   async fetchAlbum(albumId: string): Promise<AlbumModel> {
+    this.fetchedAlbumIds.push(albumId);
+    if (this.albumHandler) {
+      return await this.albumHandler(albumId);
+    }
     const album = this.albums.get(albumId);
     if (!album) {
       throw new ApiError("Album not found", 404, "not_found");
@@ -188,6 +209,7 @@ export class FakeSpotidexTransport implements SpotidexTransport {
   }
 
   async searchSpotify(query: string): Promise<SearchResults> {
+    this.searchedQueries.push(query);
     return await this.searchHandler(query);
   }
 }
