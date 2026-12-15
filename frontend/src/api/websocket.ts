@@ -7,7 +7,7 @@ const RECONNECT_DELAY_MS = 1500;
 export function connectDownloadProgress(
   jobId: string,
   onUpdate: (job: DownloadJob) => void,
-  onDisconnect?: () => void,
+  onDisconnect?: (closeCode?: number) => void,
 ): () => void {
   const url = buildWebSocketUrl(
     `/download/${encodeURIComponent(jobId)}/status`,
@@ -52,14 +52,14 @@ export function connectDownloadProgress(
     ws.onclose = (event) => {
       if (closedByClient || reachedTerminal) return;
       if (event.code === 4004) {
-        onDisconnect?.();
+        onDisconnect?.(event.code);
         return;
       }
       if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
         reconnectAttempts += 1;
         reconnectTimer = window.setTimeout(connect, RECONNECT_DELAY_MS);
       } else {
-        onDisconnect?.();
+        onDisconnect?.(event.code);
       }
     };
   };

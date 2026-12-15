@@ -1,7 +1,9 @@
 import asyncio
 import os
 import tempfile
-from collections.abc import AsyncIterator, Generator, Sequence
+import threading
+from collections.abc import AsyncIterator, Callable, Generator, Sequence
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -9,6 +11,8 @@ import pytest
 from dotenv import load_dotenv
 
 from app.models import AlbumModel, PlaylistModel, TrackModel
+from app.services.downloader import PermanentAudioDownloadError, TrackDownloader
+from app.services.source_matcher import SourceMatcher
 from app.services.spotify import SpotifyService
 
 # Designated 16-second test track ("Effullmee" by Secret Dakota Ring)
@@ -145,6 +149,47 @@ def make_mock_spotify_transport(
         return httpx.Response(404, json={"error": {"status": 404, "message": "not found"}})
 
     return httpx.MockTransport(_handler)
+
+
+class _StubTrackDownloader(TrackDownloader):
+    """Offline TrackDownloader test seam wrapping a synchronous Track extraction stub."""
+
+    def __init__(
+        self,
+        fn: Callable[[TrackModel, str, Callable[[float], None]], Path | None],
+        *,
+        source_matcher: SourceMatcher | None = None,
+    ) -> None:
+        self._source_matcher = source_matcher if source_matcher is not None else SourceMatcher()
+        self._owns_cover_art_fetcher = False
+        self._fn = fn
+
+    async def download(
+        self,
+        track: TrackModel,
+        output_dir: str,
+        on_progress: Callable[[float], None],
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> Path:
+        if cancel_event is not None and cancel_event.is_set():
+            raise asyncio.CancelledError
+        result = await asyncio.to_thread(self._fn, track, output_dir, on_progress)
+        if isinstance(result, Path):
+            return result
+        candidates = sorted(Path(output_dir).glob("*.mp3"))
+        if candidates:
+            return candidates[0]
+        raise PermanentAudioDownloadError("Audio extraction did not produce an MP3 file")
+
+
+def make_stub_downloader(
+    fn: Callable[[TrackModel, str, Callable[[float], None]], Path | None],
+    *,
+    source_matcher: SourceMatcher | None = None,
+) -> TrackDownloader:
+    """Wrap a sync fake Track extraction function as a TrackDownloader for create_app()."""
+    return _StubTrackDownloader(fn, source_matcher=source_matcher)
 
 
 def _load_live_spotify_credentials() -> tuple[str, str]:

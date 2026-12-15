@@ -199,6 +199,37 @@ def _extract_artist_names(artists: Any) -> list[str]:
     return names
 
 
+def _raise_for_transient_status(
+    response: httpx.Response,
+    *,
+    unavailable_detail: str,
+    timeout_detail: str,
+) -> None:
+    status = response.status_code
+    if status == 429:
+        retry_after = _parse_retry_after(
+            response.headers.get("retry-after"),
+            default=DEFAULT_RATE_LIMIT_RETRY_AFTER,
+        )
+        raise RateLimitExceededError(
+            "Spotify rate limit exceeded; please retry shortly",
+            code="spotify_rate_limited",
+            retry_after=retry_after,
+        )
+    if status == 503:
+        retry_after = _parse_retry_after(response.headers.get("retry-after"))
+        raise ServiceUnavailableError(
+            unavailable_detail,
+            code="spotify_unavailable",
+            retry_after=retry_after,
+        )
+    if status == 504:
+        raise UpstreamTimeoutError(
+            timeout_detail,
+            code="spotify_timeout",
+        )
+
+
 def _extract_track_number(raw: Any) -> int | None:
     if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
         return raw
@@ -275,28 +306,11 @@ class SpotifyService:
                 code="spotify_unreachable",
             ) from exc
 
-        if response.status_code == 429:
-            retry_after = _parse_retry_after(
-                response.headers.get("retry-after"),
-                default=DEFAULT_RATE_LIMIT_RETRY_AFTER,
-            )
-            raise RateLimitExceededError(
-                "Spotify rate limit exceeded; please retry shortly",
-                code="spotify_rate_limited",
-                retry_after=retry_after,
-            )
-        if response.status_code == 503:
-            retry_after = _parse_retry_after(response.headers.get("retry-after"))
-            raise ServiceUnavailableError(
-                "Spotify authentication service is temporarily unavailable",
-                code="spotify_unavailable",
-                retry_after=retry_after,
-            )
-        if response.status_code == 504:
-            raise UpstreamTimeoutError(
-                "Spotify authentication request timed out",
-                code="spotify_timeout",
-            )
+        _raise_for_transient_status(
+            response,
+            unavailable_detail="Spotify authentication service is temporarily unavailable",
+            timeout_detail="Spotify authentication request timed out",
+        )
         if response.status_code != 200:
             raise UpstreamError("Spotify authentication failed", code="spotify_auth_error")
 
@@ -393,36 +407,24 @@ class SpotifyService:
             )
         if status == 404:
             raise NotFoundError(f"{resource_label} not found", code="spotify_not_found")
-        if status == 429:
-            retry_after = _parse_retry_after(
-                response.headers.get("retry-after"),
-                default=DEFAULT_RATE_LIMIT_RETRY_AFTER,
-            )
-            raise RateLimitExceededError(
-                "Spotify rate limit exceeded; please retry shortly",
-                code="spotify_rate_limited",
-                retry_after=retry_after,
-            )
-        if status == 503:
-            retry_after = _parse_retry_after(response.headers.get("retry-after"))
-            raise ServiceUnavailableError(
-                "Spotify is temporarily unavailable",
-                code="spotify_unavailable",
-                retry_after=retry_after,
-            )
-        if status == 504:
-            raise UpstreamTimeoutError(
-                "Spotify upstream timed out",
-                code="spotify_timeout",
-            )
+        _raise_for_transient_status(
+            response,
+            unavailable_detail="Spotify is temporarily unavailable",
+            timeout_detail="Spotify upstream timed out",
+        )
         raise UpstreamError(
             "Spotify returned an upstream error",
             code="spotify_upstream_error",
         )
 
-    def _build_track(self, track: dict[str, Any]) -> TrackModel:
+    def _build_track(
+        self,
+        track: dict[str, Any],
+        *,
+        album_override: dict[str, Any] | None = None,
+    ) -> TrackModel:
         duration_ms = _safe_non_negative_int(track.get("duration_ms"))
-        album = _as_dict(track.get("album"))
+        album = album_override if album_override is not None else _as_dict(track.get("album"))
         release_date = _safe_str(album.get("release_date"))
         return TrackModel(
             spotify_id=_safe_str(track.get("id")),
@@ -461,16 +463,33 @@ class SpotifyService:
         except Exception:
             logger.warning("Cache delete failed for key=%s", key)
 
+    async def _cache_get_model[T](
+        self,
+        cache_key: str,
+        parser: Callable[[str], T],
+        *,
+        label: str,
+    ) -> T | None:
+        cached = await self._cache_get(cache_key)
+        if cached is None:
+            return None
+        try:
+            return parser(cached)
+        except ValidationError:
+            logger.warning("Corrupt cached %s entry; refetching", label)
+            await self._cache_delete(cache_key)
+            return None
+
     async def get_track(self, track_id: str) -> TrackModel:
         validated_id = validate_spotify_id(track_id, resource="Track")
         cache_key = f"spotify:track:v1:{validated_id}"
-        cached = await self._cache_get(cache_key)
+        cached = await self._cache_get_model(
+            cache_key,
+            TrackModel.model_validate_json,
+            label=f"Track ({validated_id})",
+        )
         if cached is not None:
-            try:
-                return TrackModel.model_validate_json(cached)
-            except ValidationError:
-                logger.warning("Corrupt cached Track entry for %s; refetching", validated_id)
-                await self._cache_delete(cache_key)
+            return cached
 
         payload = await self._api_get(
             f"{SPOTIFY_API_BASE_URL}/tracks/{validated_id}",
@@ -513,13 +532,13 @@ class SpotifyService:
         cleaned_query = validate_search_query(query)
         validated_limit = _validate_search_limit(limit)
         cache_key = f"spotify:search:tracks:v1:{validated_limit}:{cleaned_query.casefold()}"
-        cached = await self._cache_get(cache_key)
+        cached = await self._cache_get_model(
+            cache_key,
+            _TRACK_LIST_ADAPTER.validate_json,
+            label="Track search",
+        )
         if cached is not None:
-            try:
-                return _TRACK_LIST_ADAPTER.validate_json(cached)
-            except ValidationError:
-                logger.warning("Corrupt cached Track search entry; refetching")
-                await self._cache_delete(cache_key)
+            return cached
 
         results = await self._api_get(
             f"{SPOTIFY_API_BASE_URL}/search",
@@ -540,13 +559,13 @@ class SpotifyService:
         cleaned_query = validate_search_query(query)
         validated_limit = _validate_search_limit(limit)
         cache_key = f"spotify:search:all:v1:{validated_limit}:{cleaned_query.casefold()}"
-        cached = await self._cache_get(cache_key)
+        cached = await self._cache_get_model(
+            cache_key,
+            SearchResults.model_validate_json,
+            label="search",
+        )
         if cached is not None:
-            try:
-                return SearchResults.model_validate_json(cached)
-            except ValidationError:
-                logger.warning("Corrupt cached search entry; refetching")
-                await self._cache_delete(cache_key)
+            return cached
 
         results = await self._api_get(
             f"{SPOTIFY_API_BASE_URL}/search",
@@ -631,13 +650,13 @@ class SpotifyService:
         validated_id = validate_spotify_id(playlist_id, resource="Playlist")
         cap = self._max_collection_browse_tracks
         cache_key = f"spotify:playlist:v1:{cap}:{validated_id}"
-        cached = await self._cache_get(cache_key)
+        cached = await self._cache_get_model(
+            cache_key,
+            PlaylistModel.model_validate_json,
+            label=f"Playlist ({validated_id})",
+        )
         if cached is not None:
-            try:
-                return PlaylistModel.model_validate_json(cached)
-            except ValidationError:
-                logger.warning("Corrupt cached Playlist entry for %s; refetching", validated_id)
-                await self._cache_delete(cache_key)
+            return cached
 
         playlist = await self._api_get(
             f"{SPOTIFY_API_BASE_URL}/playlists/{validated_id}",
@@ -679,32 +698,17 @@ class SpotifyService:
         await self._cache_set(cache_key, model.model_dump_json(), self._collection_ttl_seconds)
         return model
 
-    def _build_album_track(self, track: dict[str, Any], album: dict[str, Any]) -> TrackModel:
-        duration_ms = _safe_non_negative_int(track.get("duration_ms"))
-        release_date = _safe_str(album.get("release_date"))
-        return TrackModel(
-            spotify_id=_safe_str(track.get("id")),
-            name=_safe_str(track.get("name")),
-            cover_url=_extract_cover_url(album.get("images")),
-            artists=_extract_artist_names(track.get("artists")),
-            album_name=_safe_str(album.get("name")),
-            year=release_date[:4] if release_date else "",
-            duration_seconds=duration_ms // 1000,
-            track_number=_extract_track_number(track.get("track_number")),
-            album_artists=_extract_artist_names(album.get("artists")),
-        )
-
     async def get_album(self, album_id: str) -> AlbumModel:
         validated_id = validate_spotify_id(album_id, resource="Album")
         cap = self._max_collection_browse_tracks
         cache_key = f"spotify:album:v1:{cap}:{validated_id}"
-        cached = await self._cache_get(cache_key)
+        cached = await self._cache_get_model(
+            cache_key,
+            AlbumModel.model_validate_json,
+            label=f"Album ({validated_id})",
+        )
         if cached is not None:
-            try:
-                return AlbumModel.model_validate_json(cached)
-            except ValidationError:
-                logger.warning("Corrupt cached Album entry for %s; refetching", validated_id)
-                await self._cache_delete(cache_key)
+            return cached
 
         album = await self._api_get(
             f"{SPOTIFY_API_BASE_URL}/albums/{validated_id}",
@@ -723,7 +727,11 @@ class SpotifyService:
             )
             if isinstance(nested, dict):
                 return self._build_track(nested) if _is_valid_track_payload(nested) else None
-            return self._build_album_track(entry, album) if _is_valid_track_payload(entry) else None
+            return (
+                self._build_track(entry, album_override=album)
+                if _is_valid_track_payload(entry)
+                else None
+            )
 
         tracks = await self._collect_paginated_tracks(
             _extract_paging_object(album),

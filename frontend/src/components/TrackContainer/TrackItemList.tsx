@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { AlertCircle, Check, Clock, Minus } from "lucide-react";
 import TrackItem from "./TrackItem";
+import { dedupeTracksById } from "@/hooks/use-track-selection";
 import { LIQUID_SNAPPY } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { DownloadJob, TrackDownloadProgress, TrackModel } from "@/api/types";
@@ -49,11 +50,13 @@ export default function TrackItemList({
     return map;
   }, [jobTracks]);
 
+  const uniqueTracks = useMemo(() => dedupeTracksById(tracks), [tracks]);
+
   const visibleTracks = useMemo(() => {
     return jobTracks
-      ? tracks.filter((track) => selectedIds.has(track.spotify_id))
-      : tracks;
-  }, [tracks, jobTracks, selectedIds]);
+      ? uniqueTracks.filter((track) => selectedIds.has(track.spotify_id))
+      : uniqueTracks;
+  }, [uniqueTracks, jobTracks, selectedIds]);
 
   const sortedTracks = useMemo(() => {
     return [...visibleTracks].sort((a, b) => {

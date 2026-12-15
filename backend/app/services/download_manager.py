@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import httpx
 
@@ -38,7 +39,6 @@ from app.services.downloader import (
     TrackDownloader,
     build_track_stem,
     classify_download_error,
-    download_track,
 )
 from app.services.event_broker import EventBroker, EventSubscription, InMemoryEventBroker
 from app.services.health import DiskUsageProbe, default_disk_free_bytes
@@ -67,8 +67,6 @@ DEFAULT_ABANDONMENT_GRACE_SECONDS = 120.0
 DEFAULT_ABANDONMENT_CHECK_INTERVAL_SECONDS = 5.0
 _INJECTED_CLOCK_CHECK_INTERVAL_SECONDS = 0.02
 
-_DEFAULT_DOWNLOAD_TRACK = download_track
-
 
 @dataclass(frozen=True, slots=True)
 class PreparedArtifact:
@@ -77,6 +75,19 @@ class PreparedArtifact:
     media_type: str
     filename: str
     stat_result: os.stat_result
+
+
+def _resolve_setting[T](
+    explicit: T | None,
+    settings: Settings | None,
+    attr: str,
+    default: T,
+) -> T:
+    if explicit is not None:
+        return explicit
+    if settings is not None:
+        return cast("T", getattr(settings, attr))
+    return default
 
 
 def _resolve_unique_zip_filename(stem: str, used_names: set[str]) -> str:
@@ -125,53 +136,43 @@ class DownloadManager:
     ) -> None:
         if max_retries < 1:
             raise ValueError("max_retries must be at least 1")
-        resolved_max_active_jobs = (
-            max_active_jobs
-            if max_active_jobs is not None
-            else (settings.max_active_jobs if settings is not None else DEFAULT_MAX_ACTIVE_JOBS)
+        resolved_max_active_jobs = _resolve_setting(
+            max_active_jobs, settings, "max_active_jobs", DEFAULT_MAX_ACTIVE_JOBS
         )
         if resolved_max_active_jobs < 1:
             raise ValueError("max_active_jobs must be at least 1")
         self._max_active_jobs = resolved_max_active_jobs
 
-        resolved_max_active_jobs_per_ip = (
-            max_active_jobs_per_ip
-            if max_active_jobs_per_ip is not None
-            else (
-                settings.max_active_jobs_per_ip
-                if settings is not None
-                else DEFAULT_MAX_ACTIVE_JOBS_PER_IP
-            )
+        resolved_max_active_jobs_per_ip = _resolve_setting(
+            max_active_jobs_per_ip,
+            settings,
+            "max_active_jobs_per_ip",
+            DEFAULT_MAX_ACTIVE_JOBS_PER_IP,
         )
         if resolved_max_active_jobs_per_ip < 1:
             raise ValueError("max_active_jobs_per_ip must be at least 1")
         self._max_active_jobs_per_ip = resolved_max_active_jobs_per_ip
 
-        resolved_max_temp_disk_mb = (
-            max_temp_disk_mb
-            if max_temp_disk_mb is not None
-            else (settings.max_temp_disk_mb if settings is not None else DEFAULT_MAX_TEMP_DISK_MB)
+        resolved_max_temp_disk_mb = _resolve_setting(
+            max_temp_disk_mb, settings, "max_temp_disk_mb", DEFAULT_MAX_TEMP_DISK_MB
         )
         if resolved_max_temp_disk_mb < 1:
             raise ValueError("max_temp_disk_mb must be at least 1")
         self._max_temp_disk_bytes = resolved_max_temp_disk_mb * _BYTES_PER_MIB
 
-        resolved_min_free_disk_mb = (
-            min_free_disk_mb
-            if min_free_disk_mb is not None
-            else (settings.min_free_disk_mb if settings is not None else DEFAULT_MIN_FREE_DISK_MB)
+        resolved_min_free_disk_mb = _resolve_setting(
+            min_free_disk_mb, settings, "min_free_disk_mb", DEFAULT_MIN_FREE_DISK_MB
         )
         if resolved_min_free_disk_mb < 1:
             raise ValueError("min_free_disk_mb must be at least 1")
         self._min_free_disk_bytes = resolved_min_free_disk_mb * _BYTES_PER_MIB
 
-        resolved_grace = (
-            float(abandonment_grace_seconds)
-            if abandonment_grace_seconds is not None
-            else float(
-                settings.abandonment_grace_seconds
-                if settings is not None
-                else DEFAULT_ABANDONMENT_GRACE_SECONDS
+        resolved_grace = float(
+            _resolve_setting(
+                abandonment_grace_seconds,
+                settings,
+                "abandonment_grace_seconds",
+                DEFAULT_ABANDONMENT_GRACE_SECONDS,
             )
         )
         if resolved_grace <= 0:
@@ -194,23 +195,17 @@ class DownloadManager:
         if worker_pool is not None:
             self._worker_pool = worker_pool
         else:
-            resolved_max_global = (
-                max_global_concurrent_tracks
-                if max_global_concurrent_tracks is not None
-                else (
-                    settings.max_global_concurrent_tracks
-                    if settings is not None
-                    else DEFAULT_MAX_GLOBAL_CONCURRENT_TRACKS
-                )
+            resolved_max_global = _resolve_setting(
+                max_global_concurrent_tracks,
+                settings,
+                "max_global_concurrent_tracks",
+                DEFAULT_MAX_GLOBAL_CONCURRENT_TRACKS,
             )
-            resolved_max_per_job = (
-                max_per_job_concurrent_tracks
-                if max_per_job_concurrent_tracks is not None
-                else (
-                    settings.max_per_job_concurrent_tracks
-                    if settings is not None
-                    else DEFAULT_MAX_PER_JOB_CONCURRENT_TRACKS
-                )
+            resolved_max_per_job = _resolve_setting(
+                max_per_job_concurrent_tracks,
+                settings,
+                "max_per_job_concurrent_tracks",
+                DEFAULT_MAX_PER_JOB_CONCURRENT_TRACKS,
             )
             self._worker_pool = TrackWorkerPool(
                 max_global_concurrent_tracks=resolved_max_global,
@@ -241,7 +236,6 @@ class DownloadManager:
 
         if track_downloader is not None:
             self._track_downloader = track_downloader
-            self._explicit_track_downloader: TrackDownloader | None = track_downloader
             self._owns_track_downloader = False
         else:
             resolved_matcher = (
@@ -249,10 +243,11 @@ class DownloadManager:
                 if source_matcher is not None
                 else SourceMatcher(
                     cache=cache_store,
-                    cache_ttl_seconds=(
-                        settings.cache_source_match_ttl_seconds
-                        if settings is not None
-                        else DEFAULT_SOURCE_MATCH_TTL_SECONDS
+                    cache_ttl_seconds=_resolve_setting(
+                        None,
+                        settings,
+                        "cache_source_match_ttl_seconds",
+                        DEFAULT_SOURCE_MATCH_TTL_SECONDS,
                     ),
                 )
             )
@@ -261,7 +256,6 @@ class DownloadManager:
                 cover_art_transport=cover_art_transport,
                 settings=settings,
             )
-            self._explicit_track_downloader = None
             self._owns_track_downloader = True
 
         self._job_tasks: dict[str, asyncio.Task[None]] = {}
@@ -452,6 +446,17 @@ class DownloadManager:
 
     def get_job(self, job_id: str) -> DownloadJob | None:
         return self._job_repo.get(job_id)
+
+    def get_ws_snapshot(self, job_id: str) -> DownloadJob | None:
+        """Return a Download Job snapshot for WebSocket clients, or None if unknown/expired."""
+        job = self._job_repo.get(job_id)
+        if job is None:
+            return None
+        if job.status == DownloadStatus.COMPLETED and (
+            self._job_repo.is_tombstoned(job_id) or self._cleanup.is_expired(job_id)
+        ):
+            return None
+        return job
 
     def observe_job(self, job_id: str) -> DownloadJob | None:
         """Read a Download Job snapshot and record HTTP observer activity."""
@@ -822,78 +827,66 @@ class DownloadManager:
                         return
 
                     async def _run_attempt() -> Path | None:
-                        if cancel_event is not None and cancel_event.is_set():
-                            return None
-
-                        if is_collection:
-                            stage_path = Path(target_dir)
-                            shutil.rmtree(stage_path, ignore_errors=True)
-                            stage_path.mkdir(parents=True, exist_ok=True)
-
-                        self._publish(
-                            self._job_repo.update_track_progress(
-                                job_id, i, TrackDownloadStatus.DOWNLOADING, 0.0
-                            )
-                        )
-
-                        attempt_state = {"done": False}
-                        last_reported = -1.0
-
-                        def dispatch_progress(
-                            pct: float,
-                            state: dict[str, bool] = attempt_state,
-                        ) -> None:
-                            if state["done"]:
-                                return
+                        with log_context(job_id=job_id):
                             if cancel_event is not None and cancel_event.is_set():
-                                return
+                                return None
+
+                            if is_collection:
+                                stage_path = Path(target_dir)
+                                shutil.rmtree(stage_path, ignore_errors=True)
+                                stage_path.mkdir(parents=True, exist_ok=True)
+
                             self._publish(
                                 self._job_repo.update_track_progress(
-                                    job_id, i, TrackDownloadStatus.DOWNLOADING, pct
+                                    job_id, i, TrackDownloadStatus.DOWNLOADING, 0.0
                                 )
                             )
 
-                        def on_progress(
-                            pct: float,
-                            dispatch: Callable[[float], None] = dispatch_progress,
-                        ) -> None:
-                            nonlocal last_reported
-                            if cancel_event is not None and cancel_event.is_set():
-                                return
-                            if pct >= 97.0 or last_reported < 0 or (pct - last_reported) >= 1.0:
-                                last_reported = pct
-                                loop.call_soon_threadsafe(dispatch, pct)
+                            attempt_state = {"done": False}
+                            last_reported = -1.0
 
-                        try:
-                            produced: Path | None
-                            if self._explicit_track_downloader is not None:
-                                produced = await self._explicit_track_downloader.download(
-                                    track,
-                                    target_dir,
-                                    on_progress,
-                                    cancel_event=cancel_event,
+                            def dispatch_progress(
+                                pct: float,
+                                state: dict[str, bool] = attempt_state,
+                            ) -> None:
+                                if state["done"]:
+                                    return
+                                if cancel_event is not None and cancel_event.is_set():
+                                    return
+                                self._publish(
+                                    self._job_repo.update_track_progress(
+                                        job_id, i, TrackDownloadStatus.DOWNLOADING, pct
+                                    )
                                 )
-                            elif download_track is not _DEFAULT_DOWNLOAD_TRACK:
-                                produced = await asyncio.to_thread(
-                                    download_track, track, target_dir, on_progress
-                                )
-                            else:
+
+                            def on_progress(
+                                pct: float,
+                                dispatch: Callable[[float], None] = dispatch_progress,
+                            ) -> None:
+                                nonlocal last_reported
+                                if cancel_event is not None and cancel_event.is_set():
+                                    return
+                                if pct >= 97.0 or last_reported < 0 or (pct - last_reported) >= 1.0:
+                                    last_reported = pct
+                                    loop.call_soon_threadsafe(dispatch, pct)
+
+                            try:
                                 produced = await self._track_downloader.download(
                                     track,
                                     target_dir,
                                     on_progress,
                                     cancel_event=cancel_event,
                                 )
-                            if isinstance(produced, Path) and produced.is_file():
-                                return produced
-                            candidates = sorted(Path(target_dir).glob("*.mp3"))
-                            if candidates:
-                                return candidates[0]
-                            raise PermanentAudioDownloadError(
-                                "Audio extraction did not produce an MP3 file"
-                            )
-                        finally:
-                            attempt_state["done"] = True
+                                if isinstance(produced, Path) and produced.is_file():
+                                    return produced
+                                candidates = sorted(Path(target_dir).glob("*.mp3"))
+                                if candidates:
+                                    return candidates[0]
+                                raise PermanentAudioDownloadError(
+                                    "Audio extraction did not produce an MP3 file"
+                                )
+                            finally:
+                                attempt_state["done"] = True
 
                     try:
                         produced_path = await self._worker_pool.submit(job_id, _run_attempt)

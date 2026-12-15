@@ -37,9 +37,15 @@ class JobTombstone:
     file_size: int | None
     expires_at: str | None
     evict_at: float
+    tracks: tuple[TrackDownloadProgress, ...] = ()
 
     @classmethod
     def from_job(cls, job: DownloadJob, *, evict_at: float) -> JobTombstone:
+        preserved_tracks = (
+            tuple(t.model_copy(deep=True) for t in job.tracks)
+            if job.status == DownloadStatus.FAILED
+            else ()
+        )
         return cls(
             job_id=job.job_id,
             name=job.name,
@@ -54,6 +60,7 @@ class JobTombstone:
             file_size=job.file_size,
             expires_at=job.expires_at,
             evict_at=evict_at,
+            tracks=preserved_tracks,
         )
 
     def to_download_job(self) -> DownloadJob:
@@ -65,7 +72,7 @@ class JobTombstone:
             total=self.total,
             completed=self.completed,
             failed=self.failed,
-            tracks=[],
+            tracks=[t.model_copy(deep=True) for t in self.tracks],
             created_at=self.created_at,
             overall_progress=self.overall_progress,
             filename=self.filename,
@@ -84,6 +91,8 @@ class JobRepository(Protocol):
     ) -> DownloadJob: ...
 
     def get(self, job_id: str) -> DownloadJob | None: ...
+
+    def is_tombstoned(self, job_id: str) -> bool: ...
 
     def update_track_progress(
         self,
@@ -218,6 +227,15 @@ class InMemoryJobRepository:
             del self._tombstones[job_id]
             return None
         return tombstone.to_download_job()
+
+    def is_tombstoned(self, job_id: str) -> bool:
+        tombstone = self._tombstones.get(job_id)
+        if tombstone is None:
+            return False
+        if self._clock() >= tombstone.evict_at:
+            del self._tombstones[job_id]
+            return False
+        return True
 
     def update_track_progress(
         self,

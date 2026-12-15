@@ -7,14 +7,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 import httpx
-import pytest
 
 from app.config import Settings
 from app.logging import ContextFilter, JsonFormatter
 from app.main import create_app
 from app.models import DownloadStatus, TrackModel
 from app.services.downloader import _sanitize_filename_part
-from tests.conftest import make_mock_spotify_transport
+from tests.conftest import make_mock_spotify_transport, make_stub_downloader
 
 FOUNDATION_TRACK_ID = "1111111111111111111111"
 
@@ -91,7 +90,6 @@ async def test_create_app_performs_zero_io_and_defers_init_to_lifespan(tmp_path:
 
 async def test_lifespan_shutdown_cleans_active_job_dirs_and_tasks(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     started = threading.Event()
     release = threading.Event()
@@ -104,11 +102,11 @@ async def test_lifespan_shutdown_cleans_active_job_dirs_and_tasks(
         started.set()
         release.wait(timeout=5.0)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _blocking_download)
     track = _sample_track()
     app = create_app(
         settings=_test_settings(tmp_path, client_id="test-id", client_secret="test-secret"),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_blocking_download),
     )
 
     job_dir_path: Path | None = None
@@ -150,18 +148,17 @@ async def test_lifespan_shutdown_cleans_active_job_dirs_and_tasks(
 
 async def test_multiple_app_instances_have_isolated_state(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
-
     track = _sample_track()
     app_a = create_app(
         settings=_test_settings(tmp_path / "a", client_id="test-id", client_secret="test-secret"),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_instant_fake_download),
     )
     app_b = create_app(
         settings=_test_settings(tmp_path / "b", client_id="test-id", client_secret="test-secret"),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_instant_fake_download),
     )
 
     async with app_a.router.lifespan_context(app_a), app_b.router.lifespan_context(app_b):
@@ -224,10 +221,7 @@ async def test_cors_enforces_configured_allowlist(tmp_path: Path) -> None:
 
 async def test_download_job_logs_correlate_request_id_and_job_id_and_expired_artifact_410(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
-
     stream = io.StringIO()
     handler = logging.StreamHandler(stream)
     handler.setFormatter(JsonFormatter())
@@ -241,6 +235,7 @@ async def test_download_job_logs_correlate_request_id_and_job_id_and_expired_art
     app = create_app(
         settings=_test_settings(tmp_path, client_id="test-id", client_secret="test-secret"),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_instant_fake_download),
     )
     try:
         async with app.router.lifespan_context(app):
@@ -284,10 +279,7 @@ async def test_download_job_logs_correlate_request_id_and_job_id_and_expired_art
 
 async def test_lifespan_shutdown_removes_completed_artifacts_and_cancels_timers(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
-
     track = _sample_track()
     app = create_app(
         settings=_test_settings(
@@ -297,6 +289,7 @@ async def test_lifespan_shutdown_removes_completed_artifacts_and_cancels_timers(
             artifact_ttl_seconds=300,
         ),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_instant_fake_download),
     )
     job_dir_path: Path | None = None
 

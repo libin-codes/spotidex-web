@@ -172,6 +172,31 @@ def test_settings_accepts_vbr_audio_bitrate() -> None:
     assert settings.audio_bitrate == "V2"
 
 
+def test_settings_defaults_cors_origins_empty_in_production_and_localhost_in_non_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+    monkeypatch.delenv("APP_ENV", raising=False)
+
+    prod = _make_settings(app_env="production")
+    assert prod.cors_origins == []
+
+    dev = _make_settings(app_env="development")
+    assert dev.cors_origins == ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    test_env = _make_settings(app_env="test")
+    assert test_env.cors_origins == ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    explicit_empty_dev = _make_settings(app_env="development", cors_origins=[])
+    assert explicit_empty_dev.cors_origins == []
+
+    explicit_prod = _make_settings(
+        app_env="production",
+        cors_origins=["https://spotidex.vercel.app"],
+    )
+    assert explicit_prod.cors_origins == ["https://spotidex.vercel.app"]
+
+
 @pytest.mark.parametrize(
     "overrides",
     [

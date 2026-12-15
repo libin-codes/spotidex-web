@@ -13,7 +13,7 @@ from app.config import Settings
 from app.main import create_app
 from app.models import DownloadStatus, PlaylistModel, TrackModel
 from app.services.downloader import _sanitize_filename_part
-from tests.conftest import make_mock_spotify_transport
+from tests.conftest import make_mock_spotify_transport, make_stub_downloader
 
 TRACK_ID_1 = "1111111111111111111111"
 TRACK_ID_2 = "2222222222222222222222"
@@ -64,14 +64,12 @@ def _fake_download_track(
 @pytest.mark.asyncio
 async def test_single_track_pipeline_and_repeatable_file_serve(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("app.services.download_manager.download_track", _fake_download_track)
-
     track = _sample_track()
     app = create_app(
         settings=_offline_settings(tmp_path),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_fake_download_track),
     )
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
@@ -120,7 +118,6 @@ async def test_single_track_pipeline_and_repeatable_file_serve(
 @pytest.mark.asyncio
 async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     release_tracks = threading.Event()
 
@@ -131,8 +128,6 @@ async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
     ) -> None:
         release_tracks.wait(timeout=5.0)
         _fake_download_track(track, output_dir, on_progress)
-
-    monkeypatch.setattr("app.services.download_manager.download_track", _gated_download_track)
 
     playlist = PlaylistModel(
         spotify_id=PLAYLIST_ID_1,
@@ -150,6 +145,7 @@ async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
     app = create_app(
         settings=_offline_settings(tmp_path),
         spotify_transport=make_mock_spotify_transport(playlists=[playlist]),
+        track_downloader=make_stub_downloader(_gated_download_track),
     )
     try:
         async with app.router.lifespan_context(app):
@@ -212,14 +208,12 @@ async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
 
 def test_websocket_reconnect_after_completion_returns_snapshot(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("app.services.download_manager.download_track", _fake_download_track)
-
     track = _sample_track(TRACK_ID_WS, "Reconnect Track", "Artist WS")
     app = create_app(
         settings=_offline_settings(tmp_path),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_fake_download_track),
     )
     with TestClient(app) as client:
         post_res = client.post("/download/track", json={"spotify_id": track.spotify_id})

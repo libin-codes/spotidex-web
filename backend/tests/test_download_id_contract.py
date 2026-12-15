@@ -12,6 +12,7 @@ from app.config import Settings
 from app.main import create_app
 from app.models import DownloadStatus, TrackModel
 from app.services.downloader import _sanitize_filename_part
+from tests.conftest import make_stub_downloader
 
 TRACK_ID_1 = "5ER4CebTR7M7JEV9XE5quI"
 TRACK_ID_2 = "2TpxZ7JUBn3uw46aR7qd6V"
@@ -100,13 +101,8 @@ async def _wait_for_terminal(client: httpx.AsyncClient, job_id: str) -> dict[str
 
 async def test_post_download_track_accepts_id_only_resolves_authoritative_metadata_and_produces_mp3(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured_tracks: list[TrackModel] = []
-    monkeypatch.setattr(
-        "app.services.download_manager.download_track",
-        _fake_download_track(captured_tracks),
-    )
 
     def handler(request: httpx.Request) -> httpx.Response:
         if str(request.url) == "https://accounts.spotify.com/api/token":
@@ -130,6 +126,7 @@ async def test_post_download_track_accepts_id_only_resolves_authoritative_metada
     app = create_app(
         settings=_settings(tmp_path),
         spotify_transport=httpx.MockTransport(handler),
+        track_downloader=make_stub_downloader(_fake_download_track(captured_tracks)),
     )
     async with (
         app.router.lifespan_context(app),
@@ -287,13 +284,8 @@ def _make_album_json(
 
 async def test_post_download_playlist_cherry_pick_single_track_still_produces_zip_artifact(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured_tracks: list[TrackModel] = []
-    monkeypatch.setattr(
-        "app.services.download_manager.download_track",
-        _fake_download_track(captured_tracks),
-    )
 
     playlist_tracks = [
         _make_spotify_track_json(TRACK_ID_1, name="Alpha", artists=["Artist One"]),
@@ -311,6 +303,7 @@ async def test_post_download_playlist_cherry_pick_single_track_still_produces_zi
     app = create_app(
         settings=_settings(tmp_path),
         spotify_transport=httpx.MockTransport(handler),
+        track_downloader=make_stub_downloader(_fake_download_track(captured_tracks)),
     )
     async with (
         app.router.lifespan_context(app),
@@ -343,13 +336,8 @@ async def test_post_download_playlist_cherry_pick_single_track_still_produces_zi
 
 async def test_post_download_album_omitted_and_single_selected_track_both_produce_zip_artifacts(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured_tracks: list[TrackModel] = []
-    monkeypatch.setattr(
-        "app.services.download_manager.download_track",
-        _fake_download_track(captured_tracks),
-    )
 
     album_tracks = [
         _make_spotify_track_json(TRACK_ID_1, name="Opening", artists=["Band"], track_number=1),
@@ -370,6 +358,7 @@ async def test_post_download_album_omitted_and_single_selected_track_both_produc
     app = create_app(
         settings=_settings(tmp_path),
         spotify_transport=httpx.MockTransport(handler),
+        track_downloader=make_stub_downloader(_fake_download_track(captured_tracks)),
     )
     async with (
         app.router.lifespan_context(app),
@@ -467,13 +456,8 @@ async def test_post_download_collection_rejects_extra_metadata_fields_without_up
 
 async def test_collection_download_deduplicates_request_and_collection_tracks_in_first_seen_order(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured_tracks: list[TrackModel] = []
-    monkeypatch.setattr(
-        "app.services.download_manager.download_track",
-        _fake_download_track(captured_tracks),
-    )
 
     playlist_tracks = [
         _make_spotify_track_json(TRACK_ID_1, name="Track One", artists=["Artist A"]),
@@ -494,6 +478,7 @@ async def test_collection_download_deduplicates_request_and_collection_tracks_in
     app = create_app(
         settings=_settings(tmp_path, max_tracks_per_job=3),
         spotify_transport=httpx.MockTransport(handler),
+        track_downloader=make_stub_downloader(_fake_download_track(captured_tracks)),
     )
     async with (
         app.router.lifespan_context(app),
@@ -749,9 +734,7 @@ async def test_download_endpoints_propagate_spotify_not_found_rate_limit_and_unc
 
 async def test_download_endpoints_reuse_sqlite_metadata_cache_without_repeat_spotify_calls(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("app.services.download_manager.download_track", _fake_download_track())
     api_calls: list[str] = []
 
     t1 = _make_spotify_track_json(TRACK_ID_1, name="Cached Song", artists=["Cached Artist"])
@@ -773,6 +756,7 @@ async def test_download_endpoints_reuse_sqlite_metadata_cache_without_repeat_spo
     app = create_app(
         settings=_settings(tmp_path, max_active_jobs_per_ip=5),
         spotify_transport=httpx.MockTransport(handler),
+        track_downloader=make_stub_downloader(_fake_download_track()),
     )
     async with (
         app.router.lifespan_context(app),

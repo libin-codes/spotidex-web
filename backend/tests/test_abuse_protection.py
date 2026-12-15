@@ -16,7 +16,7 @@ from app.services.rate_limiter import (
     RateLimitDecision,
     RateLimiter,
 )
-from tests.conftest import make_mock_spotify_transport
+from tests.conftest import make_mock_spotify_transport, make_stub_downloader
 
 
 class _ManualClock:
@@ -246,10 +246,7 @@ async def test_sliding_window_rate_limiter_enforces_exact_window_and_bounds_memo
 
 async def test_independent_per_ip_rate_limit_buckets_protect_search_metadata_and_downloads(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
-
     clock = _ManualClock(initial=5000.0)
     track = _make_track(1)
     playlist = _make_playlist(1, [track])
@@ -269,6 +266,7 @@ async def test_independent_per_ip_rate_limit_buckets_protect_search_metadata_and
             playlists=[playlist],
             albums=[album],
         ),
+        track_downloader=make_stub_downloader(_instant_fake_download),
         clock=clock,
     )
 
@@ -422,7 +420,6 @@ async def test_swappable_custom_rate_limiter_protocol_integrates_with_create_app
 
 async def test_per_ip_active_job_cap_returns_429_and_releases_on_complete_cancel_fail(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import asyncio
     import threading
@@ -458,8 +455,6 @@ async def test_per_ip_active_job_cap_returns_429_and_releases_on_complete_cancel
             raise ValueError("No YouTube match found for Always Fails")
         _instant_fake_download(track, output_dir, on_progress)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _controlled_download)
-
     upstream_lookups: list[str] = []
     base_transport = make_mock_spotify_transport(
         tracks=[t1, t2, t3, t_fail, t_other],
@@ -481,6 +476,7 @@ async def test_per_ip_active_job_cap_returns_429_and_releases_on_complete_cancel
             rate_limit_download_per_window=50,
         ),
         spotify_transport=httpx.MockTransport(_counting_handler),
+        track_downloader=make_stub_downloader(_controlled_download),
     )
 
     async def _wait_status(
@@ -575,7 +571,6 @@ async def test_per_ip_active_job_cap_returns_429_and_releases_on_complete_cancel
 
 async def test_per_ip_active_job_cap_enforced_atomically_under_concurrent_post_race(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import asyncio
     import threading
@@ -590,8 +585,6 @@ async def test_per_ip_active_job_cap_enforced_atomically_under_concurrent_post_r
     ) -> None:
         release.wait(timeout=5.0)
         _instant_fake_download(track, output_dir, on_progress)
-
-    monkeypatch.setattr("app.services.download_manager.download_track", _blocking_download)
 
     base_transport = make_mock_spotify_transport(tracks=tracks)
 
@@ -608,6 +601,7 @@ async def test_per_ip_active_job_cap_enforced_atomically_under_concurrent_post_r
             rate_limit_download_per_window=50,
         ),
         spotify_transport=httpx.MockTransport(_slow_spotify),
+        track_downloader=make_stub_downloader(_blocking_download),
     )
 
     try:
@@ -631,13 +625,10 @@ async def test_per_ip_active_job_cap_enforced_atomically_under_concurrent_post_r
 
 async def test_disk_circuit_breaker_trips_on_temp_budget_and_low_free_space_and_recovers(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import asyncio
 
     from app.models import DownloadStatus
-
-    monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
 
     track = _make_track(30)
     playlist = _make_playlist(30, [track])
@@ -670,6 +661,7 @@ async def test_disk_circuit_breaker_trips_on_temp_budget_and_low_free_space_and_
             max_active_jobs_per_ip=5,
         ),
         spotify_transport=httpx.MockTransport(_counting_handler),
+        track_downloader=make_stub_downloader(_instant_fake_download),
         disk_probe=DiskUsageProbe(
             temp_used_bytes=lambda: probe_state["used_bytes"],
             disk_free_bytes=lambda _path: probe_state["free_bytes"],
@@ -734,7 +726,6 @@ async def test_disk_circuit_breaker_trips_on_temp_budget_and_low_free_space_and_
 
 async def test_disk_circuit_breaker_uses_readiness_probe_and_real_cleanup_temp_usage(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import asyncio
 
@@ -755,13 +746,12 @@ async def test_disk_circuit_breaker_uses_readiness_probe_and_real_cleanup_temp_u
         safe_name = _sanitize_filename_part(track.name) or "track"
         (Path(output_dir) / f"{safe_name}.mp3").write_bytes(b"ID3" + b"\x00" * mib)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _one_mib_download)
-
     # 1. Verify ReadinessProbes.disk_free_bytes automatically drives the circuit breaker seam
     free_state = {"free_bytes": 64 * mib}
     app_readiness = create_app(
         settings=_offline_settings(tmp_path / "r", min_free_disk_mb=128),
         spotify_transport=make_mock_spotify_transport(tracks=[track_next]),
+        track_downloader=make_stub_downloader(_one_mib_download),
         readiness_probes=ReadinessProbes(disk_free_bytes=lambda _path: free_state["free_bytes"]),
     )
     async with (
@@ -789,6 +779,7 @@ async def test_disk_circuit_breaker_uses_readiness_probe_and_real_cleanup_temp_u
         max_temp_disk_mb=1,
         min_free_disk_mb=1,
         disk_probe=DiskUsageProbe(disk_free_bytes=lambda _path: 512 * mib),
+        track_downloader=make_stub_downloader(_one_mib_download),
     )
     app_real = create_app(
         settings=settings,
@@ -902,12 +893,10 @@ async def test_strict_cors_preflight_and_error_responses_never_reflect_disallowe
 
 def test_websocket_enforces_origin_allowlist_wildcard_and_same_origin_modes(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from starlette.testclient import TestClient, WebSocketDenialResponse
     from starlette.websockets import WebSocketDisconnect
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
     track = _make_track(41)
 
     # 1. Explicit allowlist mode (production)
@@ -918,6 +907,7 @@ def test_websocket_enforces_origin_allowlist_wildcard_and_same_origin_modes(
             cors_origins=["https://spotidex.vercel.app"],
         ),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_instant_fake_download),
     )
     with TestClient(app) as client:
         post_res = client.post("/download/track", json={"spotify_id": track.spotify_id})
@@ -1063,10 +1053,7 @@ async def test_websocket_origin_rejection_falls_back_to_close_1008_without_denia
 
 async def test_independent_per_bucket_rate_limit_windows_recover_on_their_own_schedules(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
-
     clock = _ManualClock(initial=6000.0)
     track = _make_track(50)
     app = create_app(
@@ -1080,6 +1067,7 @@ async def test_independent_per_bucket_rate_limit_windows_recover_on_their_own_sc
             max_active_jobs_per_ip=5,
         ),
         spotify_transport=make_mock_spotify_transport(tracks=[track]),
+        track_downloader=make_stub_downloader(_instant_fake_download),
         clock=clock,
     )
 
@@ -1107,7 +1095,6 @@ async def test_independent_per_bucket_rate_limit_windows_recover_on_their_own_sc
 
 async def test_abandoned_job_auto_cancel_releases_per_ip_active_job_slot(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import asyncio
     import threading
@@ -1136,8 +1123,6 @@ async def test_abandoned_job_auto_cancel_releases_per_ip_active_job_slot(
             return
         _instant_fake_download(track, output_dir, on_progress)
 
-    monkeypatch.setattr("app.services.download_manager.download_track", _download)
-
     app = create_app(
         settings=_offline_settings(
             tmp_path,
@@ -1146,6 +1131,7 @@ async def test_abandoned_job_auto_cancel_releases_per_ip_active_job_slot(
             rate_limit_download_per_window=20,
         ),
         spotify_transport=make_mock_spotify_transport(tracks=[t1, t2]),
+        track_downloader=make_stub_downloader(_download),
         clock=clock,
     )
 

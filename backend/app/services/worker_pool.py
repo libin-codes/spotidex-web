@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import contextvars
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -14,6 +15,7 @@ class _WorkItem[T]:
     job_id: str
     fn: Callable[[], Awaitable[T]]
     future: asyncio.Future[T]
+    context: contextvars.Context
     cancelled: bool = False
     running_task: asyncio.Task[T] | None = None
 
@@ -84,7 +86,11 @@ class TrackWorkerPool:
         loop = asyncio.get_running_loop()
         self._wakeup = asyncio.Event()
         self._workers = [
-            loop.create_task(self._worker_loop(), name=f"spotidex-track-worker-{idx}")
+            loop.create_task(
+                self._worker_loop(),
+                name=f"spotidex-track-worker-{idx}",
+                context=contextvars.Context(),
+            )
             for idx in range(self._max_global)
         ]
         self._started = True
@@ -99,7 +105,12 @@ class TrackWorkerPool:
 
         loop = asyncio.get_running_loop()
         future: asyncio.Future[T] = loop.create_future()
-        item: _WorkItem[T] = _WorkItem(job_id=job_id, fn=fn, future=future)
+        item: _WorkItem[T] = _WorkItem(
+            job_id=job_id,
+            fn=fn,
+            future=future,
+            context=contextvars.copy_context(),
+        )
 
         queue = self._jobs.get(job_id)
         if queue is None:
@@ -247,7 +258,10 @@ class TrackWorkerPool:
             async def _invoke(fn: Callable[[], Awaitable[Any]]) -> Any:
                 return await fn()
 
-            task: asyncio.Task[Any] = asyncio.create_task(_invoke(item.fn))
+            task: asyncio.Task[Any] = asyncio.create_task(
+                _invoke(item.fn),
+                context=item.context,
+            )
             item.running_task = task
             self._in_flight_tasks.setdefault(item.job_id, set()).add(task)
 

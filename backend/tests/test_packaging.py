@@ -210,6 +210,26 @@ def test_caddyfile_strips_api_prefix_and_serves_spa() -> None:
     assert "root * /srv" in text
     assert "try_files {path} /index.html" in text
     assert "file_server" in text
+    assert "trusted_proxies" in text
+
+
+def test_ci_workflow_runs_backend_and_frontend_quality_gates() -> None:
+    ci_path = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+    assert ci_path.is_file(), ".github/workflows/ci.yml must exist"
+    workflow = _load_yaml(ci_path)
+
+    jobs = workflow["jobs"]
+    assert "backend" in jobs
+    assert "frontend" in jobs
+
+    frontend = jobs["frontend"]
+    steps = frontend["steps"]
+    run_cmds = "\n".join(str(step.get("run", "")) for step in steps)
+    assert "pnpm install --frozen-lockfile" in run_cmds
+    assert "pnpm run build" in run_cmds
+    assert any(str(step.get("with", {}).get("node-version", "")) == "24" for step in steps), (
+        "Frontend CI job must use Node.js 24"
+    )
 
 
 def test_dev_compose_and_frontend_dockerfile_stay_compatible() -> None:
@@ -244,6 +264,7 @@ def test_deployment_guide_covers_dual_hosting_and_adrs() -> None:
         "VITE_API_BASE_URL",
         "CORS_ORIGINS",
         "TRUSTED_PROXY_HOPS",
+        "trusted_proxies",
         "512",
         "YTDLP_PROXY",
         "YTDLP_COOKIES_FILE",

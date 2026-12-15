@@ -56,8 +56,8 @@ TRUSTED_PROXY_HOPS=1
 
 Notes:
 - Point DNS `A` / `AAAA` records for `SITE_ADDRESS` at the VPS before starting; Caddy automatically provisions and renews Let's Encrypt TLS certificates on ports 80/443.
-- For local HTTP smoke testing without a domain, leave `SITE_ADDRESS=:80` and `CORS_ORIGINS=` (empty `CORS_ORIGINS` enforces strict same-origin `Host` matching on WebSocket handshakes while blocking cross-origin browsers).
-- Set `TRUSTED_PROXY_HOPS=2` if you place a CDN (e.g., Cloudflare proxied DNS) in front of Caddy.
+- For local HTTP smoke testing without a domain, leave `SITE_ADDRESS=:80` and `CORS_ORIGINS=` (when `APP_ENV=production` and `CORS_ORIGINS` is unset or empty, the backend defaults to strict same-origin `Host` matching on WebSocket handshakes and blocks all cross-origin browsers).
+- If you place an upstream CDN/proxy (e.g., Cloudflare proxied DNS) in front of Caddy, set `TRUSTED_PROXY_HOPS=2` **and** configure Caddy's global options block with `servers { trusted_proxies static <UPSTREAM_CDN_CIDRS> }` in `Caddyfile` (otherwise Caddy discards untrusted upstream `X-Forwarded-For` headers by default, leaving only the CDN edge IP).
 
 ### 2. Start the stack
 
