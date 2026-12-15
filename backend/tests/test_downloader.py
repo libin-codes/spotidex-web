@@ -29,6 +29,7 @@ from app.services.downloader import (
     classify_download_error,
 )
 from app.services.source_matcher import SourceMatcher, SourceMatchNotFoundError
+from tests.conftest import make_mock_spotify_transport
 
 # Minimal valid image headers/bytes for magic-byte MIME detection
 _JPEG_BYTES = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
@@ -820,8 +821,11 @@ async def test_create_app_wires_source_match_cache_across_jobs_without_caching_a
     async def cover_handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=_JPEG_BYTES)
 
+    track = _make_track()
     settings = Settings(
         _env_file=None,  # type: ignore[call-arg]
+        client_id="offline-id",
+        client_secret="offline-secret",  # type: ignore[arg-type]
         temp_dir=tmp_path / "tmp",
         cache_db_path=tmp_path / "cache" / "cache.sqlite3",
         audio_bitrate="V2",
@@ -841,6 +845,7 @@ async def test_create_app_wires_source_match_cache_across_jobs_without_caching_a
 
     app = create_app(
         settings=settings,
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
         cache_store=cache,
         source_matcher=matcher,
         track_downloader=downloader,
@@ -850,11 +855,12 @@ async def test_create_app_wires_source_match_cache_across_jobs_without_caching_a
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                track = _make_track()
-
-                # Run two separate Download Jobs for the same Track
+                # Run two separate Download Jobs for the same Track using ID-driven contract
                 for _ in range(2):
-                    post_res = await client.post("/download/track", json=track.model_dump())
+                    post_res = await client.post(
+                        "/download/track",
+                        json={"spotify_id": track.spotify_id},
+                    )
                     assert post_res.status_code == 200
                     job_id = post_res.json()["job_id"]
 
@@ -870,6 +876,15 @@ async def test_create_app_wires_source_match_cache_across_jobs_without_caching_a
                     file_res = await client.get(f"/download/{job_id}/file")
                     assert file_res.status_code == 200
                     assert file_res.headers["content-type"] == "audio/mpeg"
+
+                    saved_mp3 = tmp_path / f"served_{job_id}.mp3"
+                    saved_mp3.write_bytes(file_res.content)
+                    served_audio = MP3(str(saved_mp3), ID3=ID3)
+                    assert served_audio.tags is not None
+                    assert str(served_audio.tags.get("TIT2")) == track.name
+                    assert str(served_audio.tags.get("TPE2")) == "M83"
+                    assert str(served_audio.tags.get("TRCK")) == "4"
+                    assert served_audio.tags.getall("APIC")[0].mime == "image/jpeg"
 
         # ADR-0001: Source Match cached once across jobs, audio freshly extracted each job
         assert search_calls == 1
