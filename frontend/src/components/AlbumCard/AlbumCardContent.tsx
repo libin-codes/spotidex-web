@@ -30,15 +30,16 @@ export default function AlbumCardContent({
   }, [isDownloading, onDownloadingChange]);
 
   const handleDownload = useCallback(() => {
-    const selectedTracks = album.tracks.filter((t) =>
-      selectedIds.has(t.spotify_id)
-    );
-    downloadAlbum({
-      ...album,
-      tracks: selectedTracks,
-      length: selectedTracks.length,
-    });
-  }, [album, selectedIds, downloadAlbum]);
+    const selectedTrackIds: string[] = [];
+    const seen = new Set<string>();
+    for (const track of album.tracks) {
+      if (selectedIds.has(track.spotify_id) && !seen.has(track.spotify_id)) {
+        seen.add(track.spotify_id);
+        selectedTrackIds.push(track.spotify_id);
+      }
+    }
+    downloadAlbum(album.spotify_id, selectedTrackIds);
+  }, [album.spotify_id, album.tracks, selectedIds, downloadAlbum]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">

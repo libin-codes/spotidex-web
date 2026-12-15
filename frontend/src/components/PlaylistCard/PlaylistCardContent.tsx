@@ -30,15 +30,16 @@ export default function PlaylistCardContent({
   }, [isDownloading, onDownloadingChange]);
 
   const handleDownload = useCallback(() => {
-    const selectedTracks = playlist.tracks.filter((t) =>
-      selectedIds.has(t.spotify_id)
-    );
-    downloadPlaylist({
-      ...playlist,
-      tracks: selectedTracks,
-      length: selectedTracks.length,
-    });
-  }, [playlist, selectedIds, downloadPlaylist]);
+    const selectedTrackIds: string[] = [];
+    const seen = new Set<string>();
+    for (const track of playlist.tracks) {
+      if (selectedIds.has(track.spotify_id) && !seen.has(track.spotify_id)) {
+        seen.add(track.spotify_id);
+        selectedTrackIds.push(track.spotify_id);
+      }
+    }
+    downloadPlaylist(playlist.spotify_id, selectedTrackIds);
+  }, [playlist.spotify_id, playlist.tracks, selectedIds, downloadPlaylist]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">

@@ -1,10 +1,12 @@
 from app.models.download import (
     TERMINAL_DOWNLOAD_STATUSES,
+    CollectionDownloadRequest,
     DownloadJob,
     DownloadJobType,
     DownloadResponse,
     DownloadStatus,
     TrackDownloadProgress,
+    TrackDownloadRequest,
     TrackDownloadStatus,
 )
 from app.models.spotify import (
@@ -23,6 +25,8 @@ __all__ = [
     "PlaylistSearchResult",
     "AlbumSearchResult",
     "SearchResults",
+    "TrackDownloadRequest",
+    "CollectionDownloadRequest",
     "TrackDownloadStatus",
     "TrackDownloadProgress",
     "DownloadJobType",

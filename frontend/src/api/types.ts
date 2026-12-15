@@ -6,6 +6,8 @@ export type TrackModel = {
   album_name: string;
   year: string;
   duration_seconds: number;
+  track_number?: number | null;
+  album_artists?: string[];
 };
 
 export type TrackDownloadStatus =
@@ -66,6 +68,21 @@ export type AlbumModel = {
   length: number;
   tracks: TrackModel[];
   duration_seconds: number;
+};
+
+export type TrackDownloadRequest = {
+  spotify_id: string;
+};
+
+export type CollectionDownloadRequest = {
+  spotify_id: string;
+  track_ids?: string[];
+};
+
+export type ApiErrorEnvelope = {
+  detail?: string;
+  code?: string;
+  retry_after?: number;
 };
 
 export type DownloadResponse = {

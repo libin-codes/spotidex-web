@@ -8,19 +8,20 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from starlette.websockets import WebSocketState
 
-from app.dependencies import DownloadManagerDep, SettingsDep
-from app.errors import NotFoundError, ServiceUnavailableError
+from app.dependencies import DownloadManagerDep, SettingsDep, SpotifyServiceDep
+from app.errors import NotFoundError, ServiceUnavailableError, ValidationDomainError
 from app.logging import bind_job_id
 from app.models import (
     TERMINAL_DOWNLOAD_STATUSES,
-    AlbumModel,
+    CollectionDownloadRequest,
     DownloadJob,
     DownloadJobType,
     DownloadResponse,
-    PlaylistModel,
+    TrackDownloadRequest,
     TrackModel,
 )
 from app.services.download_manager import DownloadManager
+from app.services.spotify import validate_spotify_id
 
 router = APIRouter(prefix="/download", tags=["download"])
 
@@ -69,8 +70,73 @@ def _is_client_ping(raw_text: str) -> bool:
     return isinstance(parsed, dict) and parsed.get("type") == "ping"
 
 
+def _validate_requested_track_ids(
+    track_ids: list[str] | None,
+    *,
+    max_tracks: int,
+) -> list[str] | None:
+    if track_ids is None:
+        return None
+    if not track_ids:
+        raise ValidationDomainError(
+            "Select at least one Track to download",
+            code="empty_selection",
+        )
+    deduped = list(dict.fromkeys(track_ids))
+    for track_id in deduped:
+        validate_spotify_id(track_id, resource="Track")
+    if len(deduped) > max_tracks:
+        raise ValidationDomainError(
+            f"Selection of {len(deduped)} Tracks exceeds the maximum of "
+            f"{max_tracks} Tracks per Download Job",
+            code="track_limit_exceeded",
+        )
+    return deduped
+
+
+def _select_collection_tracks(
+    collection_tracks: list[TrackModel],
+    requested_ids: list[str] | None,
+    *,
+    max_tracks: int,
+    resource: str,
+) -> list[TrackModel]:
+    tracks_by_id: dict[str, TrackModel] = {}
+    for track in collection_tracks:
+        tracks_by_id.setdefault(track.spotify_id, track)
+
+    if requested_ids is None:
+        selected = list(tracks_by_id.values())
+        if not selected:
+            raise ValidationDomainError(
+                f"{resource} has no downloadable Tracks",
+                code="empty_selection",
+            )
+        if len(selected) > max_tracks:
+            raise ValidationDomainError(
+                f"Selection of {len(selected)} Tracks exceeds the maximum of "
+                f"{max_tracks} Tracks per Download Job",
+                code="track_limit_exceeded",
+            )
+        return selected
+
+    unknown_ids = [track_id for track_id in requested_ids if track_id not in tracks_by_id]
+    if unknown_ids:
+        raise ValidationDomainError(
+            f"One or more requested Tracks do not belong to this {resource}",
+            code="track_not_in_collection",
+        )
+    return [tracks_by_id[track_id] for track_id in requested_ids]
+
+
 @router.post("/track", response_model=DownloadResponse)
-async def download_track(track: TrackModel, manager: DownloadManagerDep) -> DownloadResponse:
+async def download_track(
+    payload: TrackDownloadRequest,
+    spotify: SpotifyServiceDep,
+    manager: DownloadManagerDep,
+) -> DownloadResponse:
+    validated_id = validate_spotify_id(payload.spotify_id, resource="Track")
+    track = await spotify.get_track(validated_id)
     job_id = manager.create_job(track.name, DownloadJobType.TRACK, [track])
     bind_job_id(job_id)
     manager.start_download(job_id, [track])
@@ -79,20 +145,51 @@ async def download_track(track: TrackModel, manager: DownloadManagerDep) -> Down
 
 @router.post("/playlist", response_model=DownloadResponse)
 async def download_playlist(
-    playlist: PlaylistModel,
+    payload: CollectionDownloadRequest,
+    spotify: SpotifyServiceDep,
     manager: DownloadManagerDep,
+    settings: SettingsDep,
 ) -> DownloadResponse:
-    job_id = manager.create_job(playlist.name, DownloadJobType.PLAYLIST, playlist.tracks)
+    validated_id = validate_spotify_id(payload.spotify_id, resource="Playlist")
+    requested_ids = _validate_requested_track_ids(
+        payload.track_ids,
+        max_tracks=settings.max_tracks_per_job,
+    )
+    playlist = await spotify.get_playlist(validated_id)
+    selected_tracks = _select_collection_tracks(
+        playlist.tracks,
+        requested_ids,
+        max_tracks=settings.max_tracks_per_job,
+        resource="Playlist",
+    )
+    job_id = manager.create_job(playlist.name, DownloadJobType.PLAYLIST, selected_tracks)
     bind_job_id(job_id)
-    manager.start_download(job_id, playlist.tracks)
+    manager.start_download(job_id, selected_tracks)
     return DownloadResponse(job_id=job_id)
 
 
 @router.post("/album", response_model=DownloadResponse)
-async def download_album(album: AlbumModel, manager: DownloadManagerDep) -> DownloadResponse:
-    job_id = manager.create_job(album.name, DownloadJobType.ALBUM, album.tracks)
+async def download_album(
+    payload: CollectionDownloadRequest,
+    spotify: SpotifyServiceDep,
+    manager: DownloadManagerDep,
+    settings: SettingsDep,
+) -> DownloadResponse:
+    validated_id = validate_spotify_id(payload.spotify_id, resource="Album")
+    requested_ids = _validate_requested_track_ids(
+        payload.track_ids,
+        max_tracks=settings.max_tracks_per_job,
+    )
+    album = await spotify.get_album(validated_id)
+    selected_tracks = _select_collection_tracks(
+        album.tracks,
+        requested_ids,
+        max_tracks=settings.max_tracks_per_job,
+        resource="Album",
+    )
+    job_id = manager.create_job(album.name, DownloadJobType.ALBUM, selected_tracks)
     bind_job_id(job_id)
-    manager.start_download(job_id, album.tracks)
+    manager.start_download(job_id, selected_tracks)
     return DownloadResponse(job_id=job_id)
 
 
