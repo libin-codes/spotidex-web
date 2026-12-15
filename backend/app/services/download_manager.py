@@ -1,13 +1,17 @@
 import asyncio
 import logging
 import os
+import random
 import re
 import threading
 import zipfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 
+import httpx
+
+from app.config import Settings
 from app.errors import ArtifactExpiredError, ConflictError, NotFoundError
 from app.logging import log_context
 from app.models import (
@@ -17,15 +21,27 @@ from app.models import (
     TrackDownloadStatus,
     TrackModel,
 )
+from app.services.cache import CacheStore
 from app.services.cleanup import CleanupManager
-from app.services.downloader import MAX_CONCURRENT, MAX_RETRIES, download_track
+from app.services.downloader import (
+    MAX_CONCURRENT,
+    MAX_RETRIES,
+    TrackDownloader,
+    classify_download_error,
+    download_track,
+)
 from app.services.event_broker import EventBroker, EventSubscription, InMemoryEventBroker
 from app.services.job_store import InMemoryJobRepository, JobRepository
+from app.services.source_matcher import DEFAULT_SOURCE_MATCH_TTL_SECONDS, SourceMatcher
 
 logger = logging.getLogger(__name__)
 
 ARCHIVE_FILENAME = "_archive.zip"
 DEFAULT_TOMBSTONE_TTL_SECONDS = 300.0
+DEFAULT_RETRY_BASE_DELAY_SECONDS = 1.0
+DEFAULT_RETRY_MAX_DELAY_SECONDS = 10.0
+
+_DEFAULT_DOWNLOAD_TRACK = download_track
 
 
 class DownloadManager:
@@ -36,7 +52,18 @@ class DownloadManager:
         event_broker: EventBroker | None = None,
         cleanup: CleanupManager | None = None,
         tombstone_ttl_seconds: float = DEFAULT_TOMBSTONE_TTL_SECONDS,
+        track_downloader: TrackDownloader | None = None,
+        source_matcher: SourceMatcher | None = None,
+        cache_store: CacheStore | None = None,
+        settings: Settings | None = None,
+        cover_art_transport: httpx.AsyncBaseTransport | None = None,
+        max_retries: int = MAX_RETRIES,
+        retry_base_delay_seconds: float = DEFAULT_RETRY_BASE_DELAY_SECONDS,
+        sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter_fn: Callable[[], float] = random.random,
     ) -> None:
+        if max_retries < 1:
+            raise ValueError("max_retries must be at least 1")
         self._job_repo: JobRepository = (
             job_repository if job_repository is not None else InMemoryJobRepository()
         )
@@ -45,6 +72,36 @@ class DownloadManager:
         )
         self._cleanup = cleanup if cleanup is not None else CleanupManager()
         self._tombstone_ttl_seconds = tombstone_ttl_seconds
+        self._max_retries = max_retries
+        self._retry_base_delay_seconds = retry_base_delay_seconds
+        self._sleep_fn = sleep_fn
+        self._jitter_fn = jitter_fn
+
+        if track_downloader is not None:
+            self._track_downloader = track_downloader
+            self._explicit_track_downloader: TrackDownloader | None = track_downloader
+            self._owns_track_downloader = False
+        else:
+            resolved_matcher = (
+                source_matcher
+                if source_matcher is not None
+                else SourceMatcher(
+                    cache=cache_store,
+                    cache_ttl_seconds=(
+                        settings.cache_source_match_ttl_seconds
+                        if settings is not None
+                        else DEFAULT_SOURCE_MATCH_TTL_SECONDS
+                    ),
+                )
+            )
+            self._track_downloader = TrackDownloader(
+                source_matcher=resolved_matcher,
+                cover_art_transport=cover_art_transport,
+                settings=settings,
+            )
+            self._explicit_track_downloader = None
+            self._owns_track_downloader = True
+
         self._job_tasks: dict[str, asyncio.Task[None]] = {}
         self._cancel_events: dict[str, threading.Event] = {}
         self._eviction_timers: dict[str, asyncio.Task[None]] = {}
@@ -60,6 +117,14 @@ class DownloadManager:
     @property
     def cleanup_manager(self) -> CleanupManager:
         return self._cleanup
+
+    @property
+    def track_downloader(self) -> TrackDownloader:
+        return self._track_downloader
+
+    @property
+    def source_matcher(self) -> SourceMatcher:
+        return self._track_downloader.source_matcher
 
     def create_job(self, name: str, type: DownloadJobType, tracks: list[TrackModel]) -> str:
         job = self._job_repo.create(name, type, tracks)
@@ -156,7 +221,17 @@ class DownloadManager:
 
         self._cancel_events.clear()
         self._event_broker.close_all()
+        if self._owns_track_downloader:
+            await self._track_downloader.close()
         await self._cleanup.shutdown()
+
+    def _compute_retry_delay(self, attempt: int) -> float:
+        base = min(
+            self._retry_base_delay_seconds * (2**attempt),
+            DEFAULT_RETRY_MAX_DELAY_SECONDS,
+        )
+        jitter_ratio = max(0.0, min(1.0, float(self._jitter_fn())))
+        return base * (0.5 + 0.5 * jitter_ratio)
 
     def _publish(self, job: DownloadJob | None) -> None:
         if job is not None:
@@ -282,7 +357,7 @@ class DownloadManager:
                         return
 
                     last_error: str | None = None
-                    for _attempt in range(MAX_RETRIES):
+                    for attempt in range(self._max_retries):
                         if cancel_event is not None and cancel_event.is_set():
                             return
 
@@ -321,7 +396,22 @@ class DownloadManager:
                                 loop.call_soon_threadsafe(dispatch, pct)
 
                         try:
-                            await asyncio.to_thread(download_track, track, job_dir, on_progress)
+                            if self._explicit_track_downloader is not None:
+                                await self._explicit_track_downloader.download(
+                                    track,
+                                    job_dir,
+                                    on_progress,
+                                    cancel_event=cancel_event,
+                                )
+                            elif download_track is not _DEFAULT_DOWNLOAD_TRACK:
+                                await asyncio.to_thread(download_track, track, job_dir, on_progress)
+                            else:
+                                await self._track_downloader.download(
+                                    track,
+                                    job_dir,
+                                    on_progress,
+                                    cancel_event=cancel_event,
+                                )
                             attempt_state["done"] = True
                             if cancel_event is not None and cancel_event.is_set():
                                 return
@@ -330,16 +420,42 @@ class DownloadManager:
                         except asyncio.CancelledError:
                             attempt_state["done"] = True
                             raise
-                        except Exception as e:
+                        except Exception as exc:
                             attempt_state["done"] = True
                             if cancel_event is not None and cancel_event.is_set():
                                 return
-                            last_error = str(e)
-                            self._publish(
-                                self._job_repo.update_track_progress(
-                                    job_id, i, TrackDownloadStatus.DOWNLOADING, 0.0, last_error
+
+                            classified = classify_download_error(exc)
+                            last_error = classified.user_message
+                            has_more_attempts = attempt + 1 < self._max_retries
+
+                            if classified.retryable and has_more_attempts:
+                                delay = self._compute_retry_delay(attempt)
+                                logger.warning(
+                                    "Track Task attempt %d/%d failed transiently for %s; "
+                                    "retrying in %.2fs",
+                                    attempt + 1,
+                                    self._max_retries,
+                                    track.spotify_id,
+                                    delay,
+                                    exc_info=exc,
                                 )
+                                self._publish(
+                                    self._job_repo.update_track_progress(
+                                        job_id, i, TrackDownloadStatus.DOWNLOADING, 0.0, None
+                                    )
+                                )
+                                await self._sleep_fn(delay)
+                                continue
+
+                            logger.error(
+                                "Track Task failed for %s (%s): %s",
+                                track.spotify_id,
+                                "permanent" if not classified.retryable else "retries exhausted",
+                                exc,
+                                exc_info=exc,
                             )
+                            break
 
                     if cancel_event is not None and cancel_event.is_set():
                         return

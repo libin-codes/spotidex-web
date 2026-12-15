@@ -17,9 +17,11 @@ from app.middleware import DynamicCORSMiddleware, RequestContextMiddleware
 from app.services.cache import CacheStore, SQLiteCacheStore
 from app.services.cleanup import CleanupManager
 from app.services.download_manager import DownloadManager
+from app.services.downloader import TrackDownloader
 from app.services.event_broker import EventBroker, InMemoryEventBroker
 from app.services.health import ReadinessProbes
 from app.services.job_store import InMemoryJobRepository, JobRepository
+from app.services.source_matcher import SourceMatcher
 from app.services.spotify import SpotifyService
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,9 @@ def create_app(
     readiness_probes: ReadinessProbes | None = None,
     spotify_service: SpotifyService | None = None,
     spotify_transport: httpx.AsyncBaseTransport | None = None,
+    cover_art_transport: httpx.AsyncBaseTransport | None = None,
+    source_matcher: SourceMatcher | None = None,
+    track_downloader: TrackDownloader | None = None,
     cache_store: CacheStore | None = None,
     clock: Callable[[], float] | None = None,
     job_repository: JobRepository | None = None,
@@ -99,6 +104,11 @@ def create_app(
                 event_broker=resolved_event_broker,
                 cleanup=cleanup_manager,
                 tombstone_ttl_seconds=resolved_settings.job_tombstone_ttl_seconds,
+                track_downloader=track_downloader,
+                source_matcher=source_matcher,
+                cache_store=resolved_cache_store,
+                settings=resolved_settings,
+                cover_art_transport=cover_art_transport,
             )
         )
 
@@ -130,6 +140,7 @@ def create_app(
         app.state.cleanup_manager = resolved_download_manager.cleanup_manager
         app.state.job_repository = resolved_download_manager.job_repository
         app.state.event_broker = resolved_download_manager.event_broker
+        app.state.source_matcher = resolved_download_manager.source_matcher
         app.state.download_manager = resolved_download_manager
         app.state.spotify_service = resolved_spotify
         logger.info("Spotidex backend started (env=%s)", resolved_settings.app_env)
@@ -146,6 +157,7 @@ def create_app(
             app.state.spotify_service = None
             app.state.cache_store = None
             app.state.download_manager = None
+            app.state.source_matcher = None
             app.state.event_broker = None
             app.state.job_repository = None
             app.state.cleanup_manager = None
