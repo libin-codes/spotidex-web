@@ -1,17 +1,12 @@
-import { cn } from "@/lib/utils";
-import { CardHeader, CardTitle, CardDescription } from "../ui/card";
-import { Checkbox } from "../ui/checkbox";
-import type { DownloadJob } from "@/api/types";
+import { formatDuration } from "@/lib/utils";
 
 type TrackContainerHeaderProps = {
   cover_url: string;
   title: string;
   subtitle: string;
   totalTracks: number;
-  selectedCount: number;
-  isAllSelected: boolean;
-  onToggleChange: () => void;
-  job?: DownloadJob | null;
+  durationSeconds?: number;
+  kindLabel?: "Playlist" | "Album";
 };
 
 export default function TrackContainerHeader({
@@ -19,69 +14,50 @@ export default function TrackContainerHeader({
   title,
   subtitle,
   totalTracks,
-  selectedCount,
-  isAllSelected,
-  onToggleChange,
-  job,
+  durationSeconds,
+  kindLabel,
 }: TrackContainerHeaderProps) {
-  const isJobActive =
-    !!job &&
-    (job.status === "downloading" ||
-      job.status === "completed" ||
-      job.status === "failed");
+  const songLabel = `${totalTracks} ${totalTracks === 1 ? "song" : "songs"}`;
+  const durationLabel =
+    durationSeconds && durationSeconds > 0
+      ? formatDuration(durationSeconds)
+      : null;
 
   return (
-    <CardHeader className="sticky top-0 z-10 flex flex-col gap-4 p-0 pt-4 bg-card w-full">
-      <div className="px-4 flex gap-4">
-        <img
-          src={cover_url}
-          alt={`${title} cover`}
-          className="size-12 shrink-0 rounded-2xl object-cover"
-        />
+    <section className="lg-surface flex shrink-0 items-center gap-3.5 p-3">
+      <img
+        src={cover_url}
+        alt={`${title} cover artwork`}
+        className="size-[68px] shrink-0 rounded-[12px] bg-secondary object-cover shadow-[0_8px_20px_-6px_rgba(8,22,15,0.28)] ring-1 ring-black/6 dark:ring-white/12"
+      />
 
-        <div className="w-full">
-          <CardTitle className="truncate flex justify-between w-full items-center">
-            {title}
-          </CardTitle>
-          <CardDescription className="truncate">{subtitle}</CardDescription>
-        </div>
-      </div>
-
-      {isJobActive ? (
-        <div className="flex gap-4 items-center p-4 border-y bg-card w-full font-medium ">
-          <div className="flex justify-center gap-1 items-center text-red-500/70">
-           
-            {job!.failed} Failed
-          </div>
-          <div className="flex justify-center items-center gap-1 text-yellow-500/70">
-           
-            {job!.tracks.filter((t) => t.status === "pending").length} Pending
-          </div>
-          <div className="flex justify-center items-center gap-1 text-green-500/70">
-           
-            {job!.completed} Success
-          </div>
-        </div>
-      ) : (
-        <div
-          className={cn(
-            "flex justify-between items-center p-4 border-y bg-card w-full",
-            isAllSelected && "bg-secondary",
+      <div className="min-w-0 flex-1">
+        <h2 className="line-clamp-2 text-[20px] font-extrabold tracking-[-0.025em] leading-[1.16] text-foreground">
+          {title}
+        </h2>
+        <p className="mt-1 truncate text-[14px] font-medium text-muted-foreground">
+          {subtitle}
+        </p>
+        <p className="tabular mt-0.5 flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground">
+          {kindLabel && (
+            <>
+              <span className="font-semibold text-foreground/85">
+                {kindLabel}
+              </span>
+              <span aria-hidden="true">·</span>
+            </>
           )}
-          onClick={() => onToggleChange()}
-        >
-          <div className={cn("flex gap-4 font-medium items-center")}>
-            <Checkbox
-              checked={isAllSelected}
-              onClick={() => onToggleChange()}
-            />
-            Toggle All
-          </div>
-          <div className="font-medium">
-            Selected {selectedCount}/{totalTracks}
-          </div>
-        </div>
-      )}
-    </CardHeader>
+          <span className="font-semibold text-primary-soft-foreground">
+            {songLabel}
+          </span>
+          {durationLabel && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{durationLabel}</span>
+            </>
+          )}
+        </p>
+      </div>
+    </section>
   );
 }

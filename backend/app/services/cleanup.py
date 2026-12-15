@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 import shutil
 import tempfile
 import time
@@ -26,14 +27,17 @@ class CleanupManager:
         return self._job_dirs.get(job_id)
 
     def remove_dir(self, job_id: str) -> None:
+        self.cancel_cleanup(job_id)
         job_dir = self._job_dirs.pop(job_id, None)
         if job_dir:
             shutil.rmtree(job_dir, ignore_errors=True)
 
-    def schedule_cleanup(self, job_id: str) -> None:
+    def schedule_cleanup(self, job_id: str) -> str:
+        self.cancel_cleanup(job_id)
         self._cleanup_timers[job_id] = asyncio.create_task(
             self._run_cleanup(job_id)
         )
+        return (datetime.now(timezone.utc) + timedelta(seconds=CLEANUP_DELAY)).isoformat()
 
     def cancel_cleanup(self, job_id: str) -> None:
         timer = self._cleanup_timers.pop(job_id, None)
@@ -41,9 +45,14 @@ class CleanupManager:
             timer.cancel()
 
     async def _run_cleanup(self, job_id: str) -> None:
-        await asyncio.sleep(CLEANUP_DELAY)
-        self.remove_dir(job_id)
-        self._cleanup_timers.pop(job_id, None)
+        try:
+            await asyncio.sleep(CLEANUP_DELAY)
+            job_dir = self._job_dirs.pop(job_id, None)
+            if job_dir:
+                shutil.rmtree(job_dir, ignore_errors=True)
+            self._cleanup_timers.pop(job_id, None)
+        except asyncio.CancelledError:
+            pass
 
     def _cleanup_orphans(self) -> None:
         tmp = Path(tempfile.gettempdir())

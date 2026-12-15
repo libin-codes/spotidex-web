@@ -1,42 +1,41 @@
-import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export function PlaylistCardSkeleton() {
   return (
-    <Card className="w-full h-full min-h-0 no-scrollbar p-0 gap-0" size="sm">
-      <CardHeader className="sticky top-0 z-10 flex flex-col gap-4 p-0 pt-4 bg-card w-full">
-        <div className="px-4 flex gap-4">
-          <Skeleton className="size-12 shrink-0 rounded-2xl" />
-          <div className="w-full space-y-2">
-            <Skeleton className="h-5 w-3/4" />
-            <Skeleton className="h-4 w-1/2" />
-          </div>
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <div className="lg-surface flex shrink-0 items-center gap-3.5 p-3">
+        <Skeleton className="size-[68px] shrink-0 rounded-[12px]" />
+        <div className="flex-1 space-y-2">
+          <Skeleton className="h-5 w-3/4 rounded-lg" />
+          <Skeleton className="h-4 w-1/2 rounded-lg" />
+          <Skeleton className="h-3.5 w-1/3 rounded-lg" />
         </div>
+      </div>
 
-        <div className="flex justify-between items-center p-4 border-y bg-card w-full">
-          <div className="flex items-center gap-4">
-            <Skeleton className="size-4 rounded" />
-            <Skeleton className="h-4 w-20" />
-          </div>
-          <Skeleton className="h-4 w-24" />
+      <div className="lg-surface flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex items-center justify-between border-b border-separator px-3 py-3">
+          <Skeleton className="h-4 w-24 rounded-md" />
+          <Skeleton className="h-5 w-16 rounded-full" />
         </div>
-      </CardHeader>
-
-      <CardContent className="flex-1 h-full p-0 min-h-0">
-        <div className="space-y-2 p-2">
-          {Array.from({ length: 5 }).map((_, index) => (
-            <div key={index} className="flex items-center gap-3 rounded-xl px-3 py-2">
-              <Skeleton className="size-4 rounded" />
-              <Skeleton className="h-4 w-2/3" />
+        <div className="flex-1 space-y-0 overflow-hidden">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <div
+              key={index}
+              className="flex min-h-[68px] items-center gap-3 p-3"
+            >
+              <Skeleton className="size-[22px] shrink-0 rounded-full" />
+              <Skeleton className="size-11 shrink-0 rounded-[12px]" />
+              <div className="flex-1 space-y-1.5">
+                <Skeleton className="h-4 w-3/5 rounded-md" />
+                <Skeleton className="h-3.5 w-2/5 rounded-md" />
+              </div>
+              <Skeleton className="h-3.5 w-9 shrink-0 rounded-md" />
             </div>
           ))}
         </div>
-      </CardContent>
+      </div>
 
-      <CardFooter className="sticky bottom-0 z-10 gap-1 border-t bg-card pb-4">
-        <Skeleton className="h-10 w-10 rounded-full" />
-        <Skeleton className="h-10 flex-1 rounded-full" />
-      </CardFooter>
-    </Card>
+      <Skeleton className="h-12 w-full shrink-0 rounded-full" />
+    </div>
   );
 }

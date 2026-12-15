@@ -6,20 +6,28 @@ import { EmptyResult } from "../EmptyResult";
 type AlbumsPanelProps = {
   albums: AlbumSearchResult[];
   onSelect: (resource: SpotifyResource) => void;
+  isActive?: boolean;
 };
 
-export function AlbumsPanel({ albums, onSelect }: AlbumsPanelProps) {
+export function AlbumsPanel({
+  albums,
+  onSelect,
+  isActive = false,
+}: AlbumsPanelProps) {
   return (
     <div
-      className="w-full shrink-0 h-full snap-start snap-always"
+      id="spotidex-panel-albums"
+      aria-labelledby="spotidex-tab-albums"
+      inert={!isActive}
+      className="h-full w-full shrink-0 snap-start snap-always overflow-y-auto"
       role="tabpanel"
-      aria-label="Albums"
     >
-      <div className="flex flex-col gap-0 h-full overflow-y-auto">
-        {albums.map((album) => (
+      <div className="flex min-h-full flex-col pb-4">
+        {albums.map((album, index) => (
           <AlbumResultItem
             key={album.spotify_id}
             album={album}
+            isFirst={index === 0}
             onClick={() => onSelect({ type: "album", id: album.spotify_id })}
           />
         ))}

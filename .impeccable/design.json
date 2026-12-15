@@ -1,0 +1,1036 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T12:25:36Z",
+  "title": "Design System: Spotidex Web",
+  "extensions": {
+    "colorMeta": {
+      "forest-emerald": {
+        "role": "primary",
+        "displayName": "Forest Emerald",
+        "canonical": "#127a3b",
+        "tonalRamp": [
+          "#001706",
+          "#003313",
+          "#005726",
+          "#187d3e",
+          "#51a467",
+          "#8ac998",
+          "#c0e6c7",
+          "#e5f8e8"
+        ]
+      },
+      "emerald-glass-top": {
+        "role": "primary",
+        "displayName": "Emerald Glass Top",
+        "canonical": "#137a3a",
+        "tonalRamp": [
+          "#001706",
+          "#003313",
+          "#005725",
+          "#197d3d",
+          "#51a467",
+          "#8ac997",
+          "#c0e7c6",
+          "#e5f8e8"
+        ]
+      },
+      "emerald-glass-bottom": {
+        "role": "primary",
+        "displayName": "Emerald Glass Bottom",
+        "canonical": "#0d612d",
+        "tonalRamp": [
+          "#001706",
+          "#003313",
+          "#0b5628",
+          "#2f7b45",
+          "#5ea16d",
+          "#92c69c",
+          "#c4e5ca",
+          "#e7f7e9"
+        ]
+      },
+      "luminous-emerald": {
+        "role": "primary",
+        "displayName": "Luminous Emerald",
+        "canonical": "#1ed760",
+        "tonalRamp": [
+          "#001705",
+          "#003310",
+          "#005721",
+          "#007f33",
+          "#00ac48",
+          "#69d27f",
+          "#afedb8",
+          "#ddfbe1"
+        ]
+      },
+      "emerald-vivid": {
+        "role": "primary",
+        "displayName": "Emerald Vivid",
+        "canonical": "#22e568",
+        "tonalRamp": [
+          "#001705",
+          "#003310",
+          "#005721",
+          "#007f34",
+          "#00ac49",
+          "#64d37c",
+          "#adeeb7",
+          "#dcfce0"
+        ]
+      },
+      "emerald-glass-dark-top": {
+        "role": "primary",
+        "displayName": "Emerald Glass Dark Top",
+        "canonical": "#2be46d",
+        "tonalRamp": [
+          "#001705",
+          "#003311",
+          "#005723",
+          "#007f36",
+          "#00ac4c",
+          "#66d280",
+          "#aeedb8",
+          "#ddfbe1"
+        ]
+      },
+      "emerald-glass-dark-bottom": {
+        "role": "primary",
+        "displayName": "Emerald Glass Dark Bottom",
+        "canonical": "#1ac756",
+        "tonalRamp": [
+          "#001704",
+          "#00330f",
+          "#005720",
+          "#007f32",
+          "#02ac46",
+          "#6fd181",
+          "#b2ecb9",
+          "#defbe2"
+        ]
+      },
+      "obsidian-emerald-ink": {
+        "role": "primary",
+        "displayName": "Obsidian Emerald Ink",
+        "canonical": "#05160b",
+        "tonalRamp": [
+          "#0c140f",
+          "#202c24",
+          "#3b4d40",
+          "#5a6f60",
+          "#819587",
+          "#acbcb1",
+          "#d4ded6",
+          "#eef3f0"
+        ]
+      },
+      "emerald-mist-soft": {
+        "role": "primary",
+        "displayName": "Emerald Mist Soft",
+        "canonical": "rgba(18, 122, 59, 0.11)",
+        "tonalRamp": [
+          "#001706",
+          "#003313",
+          "#005726",
+          "#187d3e",
+          "#51a467",
+          "#8ac998",
+          "#c0e6c7",
+          "#e5f8e8"
+        ]
+      },
+      "pine-deep": {
+        "role": "primary",
+        "displayName": "Pine Deep",
+        "canonical": "#0b5d2b",
+        "tonalRamp": [
+          "#001706",
+          "#003313",
+          "#0f5629",
+          "#317a46",
+          "#5fa16f",
+          "#93c69d",
+          "#c5e5ca",
+          "#e7f7ea"
+        ]
+      },
+      "emerald-veil-dark": {
+        "role": "primary",
+        "displayName": "Emerald Veil Dark",
+        "canonical": "rgba(30, 215, 96, 0.16)",
+        "tonalRamp": [
+          "#001705",
+          "#003310",
+          "#005721",
+          "#007f33",
+          "#00ac48",
+          "#69d27f",
+          "#afedb8",
+          "#ddfbe1"
+        ]
+      },
+      "mint-glow": {
+        "role": "primary",
+        "displayName": "Mint Glow",
+        "canonical": "#6cf09c",
+        "tonalRamp": [
+          "#001707",
+          "#003317",
+          "#00572c",
+          "#007e42",
+          "#28a960",
+          "#77ce93",
+          "#b5eac4",
+          "#e0f9e6"
+        ]
+      },
+      "emerald-success": {
+        "role": "secondary",
+        "displayName": "Emerald Success",
+        "canonical": "#117036",
+        "tonalRamp": [
+          "#001706",
+          "#003313",
+          "#005726",
+          "#237c41",
+          "#57a36a",
+          "#8ec89a",
+          "#c1e6c8",
+          "#e6f7e9"
+        ]
+      },
+      "emerald-success-soft": {
+        "role": "secondary",
+        "displayName": "Emerald Success Soft",
+        "canonical": "rgba(18, 122, 59, 0.12)",
+        "tonalRamp": [
+          "#001706",
+          "#003313",
+          "#005726",
+          "#187d3e",
+          "#51a467",
+          "#8ac998",
+          "#c0e6c7",
+          "#e5f8e8"
+        ]
+      },
+      "leaf-success-dark": {
+        "role": "secondary",
+        "displayName": "Leaf Success Dark",
+        "canonical": "#56eb8d",
+        "tonalRamp": [
+          "#001707",
+          "#003316",
+          "#00572a",
+          "#007e3f",
+          "#09ab59",
+          "#70cf8d",
+          "#b2ebc1",
+          "#dffae5"
+        ]
+      },
+      "leaf-success-soft-dark": {
+        "role": "secondary",
+        "displayName": "Leaf Success Soft Dark",
+        "canonical": "rgba(74, 222, 128, 0.16)",
+        "tonalRamp": [
+          "#001707",
+          "#003315",
+          "#005729",
+          "#007e3e",
+          "#14ab58",
+          "#71cf8d",
+          "#b3ebc0",
+          "#dffae5"
+        ]
+      },
+      "amber-queue": {
+        "role": "secondary",
+        "displayName": "Amber Queue",
+        "canonical": "#854d0e",
+        "tonalRamp": [
+          "#1e0d00",
+          "#3f2000",
+          "#6a3a00",
+          "#935a1f",
+          "#b98250",
+          "#dbad86",
+          "#f2d5bc",
+          "#feefe3"
+        ]
+      },
+      "amber-queue-soft": {
+        "role": "secondary",
+        "displayName": "Amber Queue Soft",
+        "canonical": "rgba(217, 119, 6, 0.13)",
+        "tonalRamp": [
+          "#1f0c00",
+          "#401f00",
+          "#6c3800",
+          "#9c5300",
+          "#cf751e",
+          "#eea56c",
+          "#ffd0ad",
+          "#ffeee2"
+        ]
+      },
+      "amber-luminous": {
+        "role": "secondary",
+        "displayName": "Amber Luminous",
+        "canonical": "#fbc74d",
+        "tonalRamp": [
+          "#191000",
+          "#362600",
+          "#5c4300",
+          "#856300",
+          "#b48700",
+          "#d6b264",
+          "#efd8a9",
+          "#fcf1da"
+        ]
+      },
+      "amber-luminous-soft": {
+        "role": "secondary",
+        "displayName": "Amber Luminous Soft",
+        "canonical": "rgba(251, 199, 77, 0.16)",
+        "tonalRamp": [
+          "#191000",
+          "#362600",
+          "#5c4300",
+          "#856300",
+          "#b48700",
+          "#d6b264",
+          "#efd8a9",
+          "#fcf1da"
+        ]
+      },
+      "crimson-alert": {
+        "role": "secondary",
+        "displayName": "Crimson Alert",
+        "canonical": "#b91c1c",
+        "tonalRamp": [
+          "#2a0001",
+          "#540003",
+          "#8b0008",
+          "#be2321",
+          "#e65b50",
+          "#ff968a",
+          "#ffcdc6",
+          "#ffedeb"
+        ]
+      },
+      "crimson-alert-soft": {
+        "role": "secondary",
+        "displayName": "Crimson Alert Soft",
+        "canonical": "rgba(220, 38, 38, 0.11)",
+        "tonalRamp": [
+          "#2a0001",
+          "#540003",
+          "#8b0009",
+          "#c60012",
+          "#f05046",
+          "#ff968a",
+          "#ffcdc6",
+          "#ffedeb"
+        ]
+      },
+      "coral-alert": {
+        "role": "secondary",
+        "displayName": "Coral Alert",
+        "canonical": "#ff7a7a",
+        "tonalRamp": [
+          "#2a0003",
+          "#53000d",
+          "#861020",
+          "#b4353c",
+          "#db6465",
+          "#f99896",
+          "#ffccca",
+          "#ffedec"
+        ]
+      },
+      "coral-alert-soft": {
+        "role": "secondary",
+        "displayName": "Coral Alert Soft",
+        "canonical": "rgba(255, 107, 107, 0.16)",
+        "tonalRamp": [
+          "#2a0003",
+          "#53000b",
+          "#8a0019",
+          "#bb2933",
+          "#e35e5e",
+          "#ff9591",
+          "#ffcdc9",
+          "#ffedec"
+        ]
+      },
+      "porcelain-mist": {
+        "role": "neutral",
+        "displayName": "Porcelain Mist",
+        "canonical": "#ebf1f3",
+        "tonalRamp": [
+          "#101212",
+          "#26292b",
+          "#44494a",
+          "#656a6c",
+          "#8b9092",
+          "#b4b8b9",
+          "#d8dbdc",
+          "#f1f2f2"
+        ]
+      },
+      "mineral-ink": {
+        "role": "neutral",
+        "displayName": "Mineral Ink",
+        "canonical": "#0b1310",
+        "tonalRamp": [
+          "#0f1211",
+          "#242a28",
+          "#414a47",
+          "#626c68",
+          "#88928e",
+          "#b2b9b6",
+          "#d7dcda",
+          "#f0f2f1"
+        ]
+      },
+      "glass-sheet-light": {
+        "role": "neutral",
+        "displayName": "Glass Sheet Light",
+        "canonical": "rgba(255, 255, 255, 0.72)",
+        "tonalRamp": [
+          "#121212",
+          "#292929",
+          "#484848",
+          "#696969",
+          "#8f8f8f",
+          "#b7b7b7",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "glass-chrome-light": {
+        "role": "neutral",
+        "displayName": "Glass Chrome Light",
+        "canonical": "rgba(255, 255, 255, 0.5)",
+        "tonalRamp": [
+          "#121212",
+          "#292929",
+          "#484848",
+          "#696969",
+          "#8f8f8f",
+          "#b7b7b7",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "glass-dock-light": {
+        "role": "neutral",
+        "displayName": "Glass Dock Light",
+        "canonical": "rgba(255, 255, 255, 0.58)",
+        "tonalRamp": [
+          "#121212",
+          "#292929",
+          "#484848",
+          "#696969",
+          "#8f8f8f",
+          "#b7b7b7",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "glass-track-light": {
+        "role": "neutral",
+        "displayName": "Glass Track Light",
+        "canonical": "rgba(255, 255, 255, 0.46)",
+        "tonalRamp": [
+          "#121212",
+          "#292929",
+          "#484848",
+          "#696969",
+          "#8f8f8f",
+          "#b7b7b7",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "glass-thumb-light": {
+        "role": "neutral",
+        "displayName": "Glass Thumb Light",
+        "canonical": "rgba(255, 255, 255, 0.88)",
+        "tonalRamp": [
+          "#121212",
+          "#292929",
+          "#484848",
+          "#696969",
+          "#8f8f8f",
+          "#b7b7b7",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "mineral-well-light": {
+        "role": "neutral",
+        "displayName": "Mineral Well Light",
+        "canonical": "rgba(11, 28, 20, 0.06)",
+        "tonalRamp": [
+          "#0d1310",
+          "#202c26",
+          "#3b4c43",
+          "#5b6e64",
+          "#82948a",
+          "#adbcb3",
+          "#d4ddd8",
+          "#eef3f0"
+        ]
+      },
+      "moss-slate": {
+        "role": "neutral",
+        "displayName": "Moss Slate",
+        "canonical": "#3f5248",
+        "tonalRamp": [
+          "#0c1310",
+          "#202c26",
+          "#3b4c43",
+          "#5b6e64",
+          "#81958a",
+          "#acbcb3",
+          "#d4ded8",
+          "#eef3f0"
+        ]
+      },
+      "pure-white": {
+        "role": "neutral",
+        "displayName": "Pure White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#121212",
+          "#292929",
+          "#484848",
+          "#696969",
+          "#8f8f8f",
+          "#b7b7b7",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "obsidian-ground": {
+        "role": "neutral",
+        "displayName": "Obsidian Ground",
+        "canonical": "#070b0a",
+        "tonalRamp": [
+          "#101212",
+          "#262a29",
+          "#444948",
+          "#656a69",
+          "#8b918f",
+          "#b4b8b7",
+          "#d8dbdb",
+          "#f1f2f2"
+        ]
+      },
+      "mist-ink": {
+        "role": "neutral",
+        "displayName": "Mist Ink",
+        "canonical": "#f2f8f4",
+        "tonalRamp": [
+          "#101211",
+          "#272a28",
+          "#444946",
+          "#656a67",
+          "#8c918d",
+          "#b4b8b6",
+          "#d9dbda",
+          "#f1f2f1"
+        ]
+      },
+      "glass-sheet-dark": {
+        "role": "neutral",
+        "displayName": "Glass Sheet Dark",
+        "canonical": "rgba(22, 30, 26, 0.66)",
+        "tonalRamp": [
+          "#0f1211",
+          "#252a27",
+          "#424a46",
+          "#626c67",
+          "#88928d",
+          "#b2b9b5",
+          "#d7dcd9",
+          "#f0f2f1"
+        ]
+      },
+      "glass-chrome-dark": {
+        "role": "neutral",
+        "displayName": "Glass Chrome Dark",
+        "canonical": "rgba(30, 42, 36, 0.5)",
+        "tonalRamp": [
+          "#0e1310",
+          "#232b27",
+          "#3f4b45",
+          "#5f6d66",
+          "#86938c",
+          "#b0bab5",
+          "#d6ddd9",
+          "#eff3f1"
+        ]
+      },
+      "glass-dock-dark": {
+        "role": "neutral",
+        "displayName": "Glass Dock Dark",
+        "canonical": "rgba(26, 36, 31, 0.58)",
+        "tonalRamp": [
+          "#0f1311",
+          "#242b27",
+          "#404a45",
+          "#606c66",
+          "#87928c",
+          "#b1bab5",
+          "#d6dcd9",
+          "#f0f3f1"
+        ]
+      },
+      "glass-track-dark": {
+        "role": "neutral",
+        "displayName": "Glass Track Dark",
+        "canonical": "rgba(20, 28, 24, 0.62)",
+        "tonalRamp": [
+          "#0f1211",
+          "#252b27",
+          "#424a46",
+          "#626c67",
+          "#88928d",
+          "#b2b9b5",
+          "#d7dcd9",
+          "#f0f2f1"
+        ]
+      },
+      "glass-thumb-dark": {
+        "role": "neutral",
+        "displayName": "Glass Thumb Dark",
+        "canonical": "rgba(255, 255, 255, 0.16)",
+        "tonalRamp": [
+          "#121212",
+          "#292929",
+          "#484848",
+          "#696969",
+          "#8f8f8f",
+          "#b7b7b7",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "obsidian-well-dark": {
+        "role": "neutral",
+        "displayName": "Obsidian Well Dark",
+        "canonical": "rgba(255, 255, 255, 0.075)",
+        "tonalRamp": [
+          "#121212",
+          "#292929",
+          "#484848",
+          "#696969",
+          "#8f8f8f",
+          "#b7b7b7",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      },
+      "sage-silver": {
+        "role": "neutral",
+        "displayName": "Sage Silver",
+        "canonical": "#a3b7ac",
+        "tonalRamp": [
+          "#0d1310",
+          "#202c26",
+          "#3c4c43",
+          "#5c6e64",
+          "#82948a",
+          "#adbbb3",
+          "#d4ddd8",
+          "#eef3f0"
+        ]
+      },
+      "capsule-obsidian": {
+        "role": "neutral",
+        "displayName": "Capsule Obsidian",
+        "canonical": "rgba(14, 21, 18, 0.8)",
+        "tonalRamp": [
+          "#0f1211",
+          "#252a28",
+          "#424a46",
+          "#636b67",
+          "#89918e",
+          "#b2b9b6",
+          "#d7dcda",
+          "#f0f2f1"
+        ]
+      },
+      "capsule-forest-dark": {
+        "role": "neutral",
+        "displayName": "Capsule Forest Dark",
+        "canonical": "rgba(26, 36, 31, 0.78)",
+        "tonalRamp": [
+          "#0f1311",
+          "#242b27",
+          "#404a45",
+          "#606c66",
+          "#87928c",
+          "#b1bab5",
+          "#d6dcd9",
+          "#f0f3f1"
+        ]
+      },
+      "capsule-mist": {
+        "role": "neutral",
+        "displayName": "Capsule Mist",
+        "canonical": "#f5fbf7",
+        "tonalRamp": [
+          "#101211",
+          "#272a28",
+          "#444946",
+          "#656a67",
+          "#8c918d",
+          "#b4b8b6",
+          "#d9dbda",
+          "#f1f2f1"
+        ]
+      },
+      "capsule-sage": {
+        "role": "neutral",
+        "displayName": "Capsule Sage",
+        "canonical": "#b4c8bc",
+        "tonalRamp": [
+          "#0d1310",
+          "#212c25",
+          "#3c4c43",
+          "#5c6e63",
+          "#83948a",
+          "#adbbb3",
+          "#d4ddd8",
+          "#eff3f0"
+        ]
+      },
+      "hairline-light": {
+        "role": "neutral",
+        "displayName": "Hairline Light",
+        "canonical": "rgba(14, 36, 26, 0.09)",
+        "tonalRamp": [
+          "#0b1410",
+          "#1e2d25",
+          "#384d43",
+          "#576f63",
+          "#7f9689",
+          "#aabdb3",
+          "#d2ded8",
+          "#edf3f0"
+        ]
+      },
+      "hairline-dark": {
+        "role": "neutral",
+        "displayName": "Hairline Dark",
+        "canonical": "rgba(255, 255, 255, 0.1)",
+        "tonalRamp": [
+          "#121212",
+          "#292929",
+          "#484848",
+          "#696969",
+          "#8f8f8f",
+          "#b7b7b7",
+          "#dbdbdb",
+          "#f2f2f2"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Distilled idle screen centerpiece headline (42px on sm+, 34px on compact mobile; max-w-[16ch])."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Single-track title, quoted search query heading, collection titles (20px), header wordmark (18px), and error titles (18px)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Track and search result row titles, Results back capsule, DownloadButton label (15.5px), and dock/error CTA labels (14.5px)."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Search-and-paste input text (16px minimum to prevent iOS Safari auto-zoom), idle functional subtitle (15.5px, max-w-[38ch]), and track artist line."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Row artist subtitles, tabular track durations, collection metadata, segmented tab labels (13.5px), Select all toggle, and Live Activity headline/percentage."
+      },
+      "badge": {
+        "displayName": "Badge",
+        "purpose": "Selection count pills, Queued/Failed status chips, full-opacity tab result counts, and Live Activity active-track subtitle."
+      }
+    },
+    "shadows": [
+      {
+        "name": "glass-surface-light",
+        "value": "inset 0 1.25px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(12, 32, 22, 0.045), 0 0 0 1px rgba(255, 255, 255, 0.62), 0 12px 32px -14px rgba(10, 26, 19, 0.12), 0 2px 8px -2px rgba(10, 26, 19, 0.05)",
+        "purpose": "Light-mode Layer 1 frosted content sheet rim and soft elevation (--glass-surface-shadow) paired with backdrop-filter: blur(26px) saturate(185%)."
+      },
+      {
+        "name": "glass-surface-dark",
+        "value": "inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(0, 0, 0, 0.32), 0 0 0 0.75px rgba(255, 255, 255, 0.09), 0 18px 40px -16px rgba(0, 0, 0, 0.62)",
+        "purpose": "Dark-mode Layer 1 frosted content sheet rim and depth (.dark --glass-surface-shadow)."
+      },
+      {
+        "name": "glass-chrome-light",
+        "value": "inset 0 1.5px 0 rgba(255, 255, 255, 0.96), inset 1px 0 0 rgba(255, 255, 255, 0.58), inset 0 -1px 0 rgba(10, 26, 19, 0.085), 0 0 0 0.75px rgba(12, 32, 22, 0.075), 0 12px 28px -10px rgba(10, 26, 19, 0.17), 0 2px 6px -1px rgba(10, 26, 19, 0.06)",
+        "purpose": "Light-mode Layer 2 curved Liquid Glass chrome catchlight (--glass-chrome-shadow) on 48px header capsules and pill toasts with blur(28px) saturate(215%) brightness(1.04)."
+      },
+      {
+        "name": "glass-chrome-dark",
+        "value": "inset 0 1.25px 0 rgba(255, 255, 255, 0.3), inset 1px 0 0 rgba(255, 255, 255, 0.13), inset 0 -1px 0 rgba(0, 0, 0, 0.44), 0 0 0 0.75px rgba(255, 255, 255, 0.12), 0 12px 30px -10px rgba(0, 0, 0, 0.6)",
+        "purpose": "Dark-mode Layer 2 curved Liquid Glass chrome catchlight (.dark --glass-chrome-shadow)."
+      },
+      {
+        "name": "glass-dock-light",
+        "value": "inset 0 1.5px 0 rgba(255, 255, 255, 0.96), inset 1px 0 0 rgba(255, 255, 255, 0.54), inset 0 -1.5px 0 rgba(10, 26, 19, 0.075), 0 0 0 0.75px rgba(12, 32, 22, 0.08), 0 16px 38px -12px rgba(10, 26, 19, 0.18), 0 4px 12px -2px rgba(10, 26, 19, 0.07)",
+        "purpose": "Light-mode 56px floating search-and-paste dock elevation (--glass-dock-shadow) paired with blur(30px) saturate(220%) brightness(1.04)."
+      },
+      {
+        "name": "glass-dock-dark",
+        "value": "inset 0 1.25px 0 rgba(255, 255, 255, 0.3), inset 1px 0 0 rgba(255, 255, 255, 0.12), inset 0 -1.25px 0 rgba(0, 0, 0, 0.48), 0 0 0 0.75px rgba(255, 255, 255, 0.12), 0 18px 42px -12px rgba(0, 0, 0, 0.66)",
+        "purpose": "Dark-mode 56px floating search-and-paste dock elevation (.dark --glass-dock-shadow)."
+      },
+      {
+        "name": "glass-segmented-track-light",
+        "value": "inset 0 1px 2px rgba(10, 26, 19, 0.08), inset 0 -1px 0 rgba(255, 255, 255, 0.75), 0 0 0 0.75px rgba(12, 32, 22, 0.07)",
+        "purpose": "Recessed translucent well for the 52px segmented pill switcher (--glass-segmented-track-shadow) paired with blur(22px) saturate(190%)."
+      },
+      {
+        "name": "glass-segmented-thumb-light",
+        "value": "inset 0 1.25px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(10, 26, 19, 0.06), 0 4px 12px -3px rgba(10, 26, 19, 0.14), 0 1px 3px rgba(10, 26, 19, 0.06)",
+        "purpose": "Raised convex active glass pill thumb inside SearchResultsHeader (--glass-segmented-thumb-shadow)."
+      },
+      {
+        "name": "emerald-glass-light",
+        "value": "inset 0 1.25px 0 rgba(255, 255, 255, 0.36), inset 0 -1px 0 rgba(4, 34, 15, 0.28), 0 8px 20px -6px rgba(13, 97, 45, 0.42)",
+        "purpose": "Specular top bevel and calibrated emerald ambient lift on Light-mode .lg-emerald-btn actions."
+      },
+      {
+        "name": "emerald-glass-dark",
+        "value": "inset 0 1.25px 0 rgba(255, 255, 255, 0.56), inset 0 -1px 0 rgba(4, 34, 15, 0.26), 0 10px 24px -8px rgba(30, 215, 96, 0.45)",
+        "purpose": "Bright specular top rim and luminous emerald lift on Dark-mode .lg-emerald-btn actions."
+      },
+      {
+        "name": "glass-capsule-light",
+        "value": "inset 0 1.25px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(0, 0, 0, 0.35), 0 0 0 0.75px rgba(255, 255, 255, 0.1), 0 16px 36px -10px rgba(8, 18, 13, 0.36)",
+        "purpose": "Smoked-obsidian Liquid Glass Live Activity capsule lift (--glass-capsule-shadow) paired with blur(28px) saturate(200%)."
+      },
+      {
+        "name": "artwork-hero",
+        "value": "0 14px 32px -12px rgba(8, 22, 15, 0.3)",
+        "purpose": "Hero square album cover depth inside the 28px TrackCard (collection 68px covers step to 0 8px 20px -6px rgba(8, 22, 15, 0.28))."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-ios",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Primary optical deceleration curve (--ease-ios) for glare fades, artwork bloom, label swaps, and progress sweeps."
+      },
+      {
+        "name": "ease-glass",
+        "value": "cubic-bezier(0.32, 0.72, 0, 1)",
+        "purpose": "Apple fluid glass exit and tactile curve (--ease-glass) for LIQUID_EXIT (160ms) and .animate-sheet-enter (340ms)."
+      },
+      {
+        "name": "liquid-fluid",
+        "value": "spring(stiffness: 420, damping: 36, mass: 0.86)",
+        "purpose": "Critically damped sheet entry and Live Activity capsule arrival spring (LIQUID_FLUID, animating opacity/y/scale only—never filter)."
+      },
+      {
+        "name": "liquid-tab-slide",
+        "value": "spring(stiffness: 440, damping: 36, mass: 0.82)",
+        "purpose": "Shared-element layoutId='spotidex-segmented-glass' sliding thumb glide between Tracks, Playlists, and Albums."
+      },
+      {
+        "name": "liquid-snappy",
+        "value": "spring(stiffness: 520, damping: 38, mass: 0.7)",
+        "purpose": "Immediate tap detent (whileTap scale 0.9–0.975), header capsule swaps (LIQUID_PILL_SWAP), clear button mount, and checkbox transitions."
+      },
+      {
+        "name": "ambient-drift",
+        "value": "20s ease-in-out infinite alternate",
+        "purpose": "Slow GPU translate3d/scale drift on .lg-backdrop-mesh behind resting Liquid Glass chrome (halted under prefers-reduced-motion)."
+      },
+      {
+        "name": "artwork-bloom",
+        "value": "750ms cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Crossfade scale (1.18 -> 1.28) when AmbientBackdrop refracts a live track, playlist, or album cover behind blur(84px)."
+      },
+      {
+        "name": "glare-fade",
+        "value": "260ms cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Pointer-tracked 240px radial catchlight opacity transition on .lg-glare surfaces driven via requestAnimationFrame CSS variables."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Optical Emerald Download Button",
+      "kind": "button",
+      "refersTo": "button-download",
+      "description": "Full-width 48px pill primary CTA with calibrated optical emerald gradient, specular top rim, and high-contrast ink.",
+      "html": "<button type=\"button\" class=\"ds-btn-emerald\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><polyline points=\"7 10 12 15 17 10\"/><line x1=\"12\" y1=\"15\" x2=\"12\" y2=\"3\"/></svg><span>Save MP3</span></button>",
+      "css": ".ds-btn-emerald { display: inline-flex; width: 100%; height: 48px; align-items: center; justify-content: center; gap: 8px; padding: 0 20px; border: none; border-radius: 9999px; background: var(--emerald-glass-bg, linear-gradient(180deg, #137a3a 0%, #0d612d 100%)); color: var(--primary-foreground, #ffffff); box-shadow: var(--emerald-glass-shadow, inset 0 1.25px 0 rgba(255, 255, 255, 0.36), inset 0 -1px 0 rgba(4, 34, 15, 0.28), 0 8px 20px -6px rgba(13, 97, 45, 0.42)); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", \"Figtree\", system-ui, sans-serif); font-size: 15.5px; font-weight: 600; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; cursor: pointer; transition: transform 210ms cubic-bezier(0.32, 0.72, 0, 1), filter 180ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-emerald:hover { filter: brightness(1.05); } .ds-btn-emerald:active { transform: scale(0.975); } .ds-btn-emerald:focus-visible { outline: 2px solid var(--ring, #127a3b); outline-offset: 2px; } .ds-btn-emerald .ds-icon { width: 18px; height: 18px; flex-shrink: 0; }"
+    },
+    {
+      "name": "Download Button (Active Smoked Capsule)",
+      "kind": "button",
+      "refersTo": "button-download-active",
+      "description": "In-progress smoked-obsidian Liquid Glass variant of DownloadButton with vivid-emerald scaleX sweep and tabular percentage.",
+      "html": "<button type=\"button\" class=\"ds-btn-active\" disabled><span class=\"ds-btn-sweep\" style=\"width: 64%\"></span><span class=\"ds-btn-label\"><svg class=\"ds-spin\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/></svg><span>Saving… 64%</span></span></button>",
+      "css": ".ds-btn-active { position: relative; display: inline-flex; width: 100%; height: 48px; align-items: center; justify-content: center; overflow: hidden; padding: 0 20px; border: none; border-radius: 9999px; background: var(--capsule, rgba(14, 21, 18, 0.8)); color: var(--capsule-foreground, #f5fbf7); backdrop-filter: blur(28px) saturate(200%); -webkit-backdrop-filter: blur(28px) saturate(200%); box-shadow: var(--glass-capsule-shadow, inset 0 1.25px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(0, 0, 0, 0.35), 0 0 0 0.75px rgba(255, 255, 255, 0.1), 0 16px 36px -10px rgba(8, 18, 13, 0.36)); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", \"Figtree\", system-ui, sans-serif); font-size: 15.5px; font-weight: 600; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; cursor: not-allowed; } .ds-btn-active:focus-visible { outline: 2px solid var(--ring, #127a3b); outline-offset: 2px; } .ds-btn-sweep { position: absolute; inset: 0 auto 0 0; background: rgba(34, 229, 104, 0.28); transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-label { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 8px; } .ds-spin { width: 18px; height: 18px; color: var(--primary-vivid, #22e568); }"
+    },
+    {
+      "name": "Floating Liquid Glass Search & Paste Dock",
+      "kind": "input",
+      "refersTo": "dock-search",
+      "description": "56px convex Liquid Glass dock (6px concentric inset) pairing a 16px anti-zoom search input with a 44px emerald Paste/Search pill.",
+      "html": "<form class=\"ds-dock\" onsubmit=\"return false\"><svg class=\"ds-dock-search\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input type=\"search\" class=\"ds-dock-input\" placeholder=\"Search or paste link\" aria-label=\"Search Spotify or paste a Spotify link\" /><button type=\"submit\" class=\"ds-dock-pill\"><svg class=\"ds-dock-pill-icon\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.1\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect width=\"8\" height=\"4\" x=\"8\" y=\"2\" rx=\"1\" ry=\"1\"/><path d=\"M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v4\"/><path d=\"M21 14H11\"/><path d=\"m15 10-4 4 4 4\"/></svg><span>Paste</span></button></form>",
+      "css": ".ds-dock { position: relative; display: flex; width: 100%; height: 56px; align-items: center; gap: 8px; overflow: hidden; padding: 0 6px 0 16px; border-radius: 9999px; background: var(--glass-dock, rgba(255, 255, 255, 0.58)); backdrop-filter: blur(30px) saturate(220%) brightness(1.04); -webkit-backdrop-filter: blur(30px) saturate(220%) brightness(1.04); box-shadow: var(--glass-dock-shadow, inset 0 1.5px 0 rgba(255, 255, 255, 0.96), inset 1px 0 0 rgba(255, 255, 255, 0.54), inset 0 -1.5px 0 rgba(10, 26, 19, 0.075), 0 0 0 0.75px rgba(12, 32, 22, 0.08), 0 16px 38px -12px rgba(10, 26, 19, 0.18), 0 4px 12px -2px rgba(10, 26, 19, 0.07)); transition: box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-dock::after { content: \"\"; position: absolute; inset: 0; border-radius: inherit; background: var(--glass-sheen, linear-gradient(158deg, rgba(255, 255, 255, 0.52) 0%, rgba(255, 255, 255, 0.08) 38%, transparent 60%, rgba(255, 255, 255, 0.22) 100%)); pointer-events: none; } .ds-dock:focus-within { box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.96), inset 0 -1.5px 0 rgba(10, 26, 19, 0.08), 0 0 0 2px rgba(18, 122, 59, 0.42), 0 18px 42px -12px rgba(10, 26, 19, 0.22); } .ds-dock-search { position: relative; z-index: 1; width: 18px; height: 18px; flex-shrink: 0; color: var(--muted-foreground, #3f5248); } .ds-dock-input { position: relative; z-index: 1; flex: 1; min-width: 0; height: 100%; border: none; background: transparent; color: var(--foreground, #0b1310); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", \"Figtree\", system-ui, sans-serif); font-size: 16px; outline: none; } .ds-dock-input::placeholder { color: var(--muted-foreground, #3f5248); } .ds-dock-pill { position: relative; z-index: 1; display: inline-flex; height: 44px; flex-shrink: 0; align-items: center; justify-content: center; gap: 6px; padding: 0 16px; border: none; border-radius: 9999px; background: var(--emerald-glass-bg, linear-gradient(180deg, #137a3a 0%, #0d612d 100%)); color: var(--primary-foreground, #ffffff); box-shadow: var(--emerald-glass-shadow, inset 0 1.25px 0 rgba(255, 255, 255, 0.36), inset 0 -1px 0 rgba(4, 34, 15, 0.28), 0 8px 20px -6px rgba(13, 97, 45, 0.42)); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", \"Figtree\", system-ui, sans-serif); font-size: 14.5px; font-weight: 600; letter-spacing: -0.01em; cursor: pointer; transition: transform 180ms cubic-bezier(0.32, 0.72, 0, 1), filter 180ms ease; } .ds-dock-pill:hover { filter: brightness(1.05); } .ds-dock-pill:active { transform: scale(0.94); } .ds-dock-pill:focus-visible { outline: 2px solid var(--ring, #127a3b); outline-offset: 2px; } .ds-dock-pill-icon { width: 16px; height: 16px; }"
+    },
+    {
+      "name": "Matched Liquid Glass Header Capsules",
+      "kind": "nav",
+      "refersTo": "capsule-header-brand",
+      "description": "Matched 48px floating optical glass brand pill (32px circular emblem, 8px inset) and unified utility cluster (44px buttons, 2px inset).",
+      "html": "<header class=\"ds-header\"><button type=\"button\" class=\"ds-brand-capsule\"><svg class=\"ds-mark\" viewBox=\"0 0 64 64\" fill=\"none\" aria-hidden=\"true\"><rect width=\"64\" height=\"64\" rx=\"32\" fill=\"#127a3b\"/><rect x=\"1\" y=\"1\" width=\"62\" height=\"62\" rx=\"31\" stroke=\"#ffffff\" stroke-opacity=\"0.34\" stroke-width=\"1.5\"/><path d=\"M18 22.5C26.5 19.2 37.5 19.2 46 22.5\" stroke=\"#ffffff\" stroke-width=\"4.2\" stroke-linecap=\"round\"/><path d=\"M22.5 31C28.8 28.8 35.2 28.8 41.5 31\" stroke=\"#ffffff\" stroke-opacity=\"0.88\" stroke-width=\"4.2\" stroke-linecap=\"round\"/><path d=\"M32 34.5V47.5M32 47.5L25.5 41M32 47.5L38.5 41\" stroke=\"#9ef8be\" stroke-width=\"4.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg><span class=\"ds-brand-name\">Spotidex</span></button><div class=\"ds-utility-capsule\"><button type=\"button\" class=\"ds-utility-btn\" aria-label=\"Switch to dark mode\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z\"/></svg></button><a href=\"#\" class=\"ds-utility-btn\" aria-label=\"GitHub\"><svg viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.55-1.14-4.55-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z\"/></svg></a></div></header>",
+      "css": ".ds-header { display: flex; width: 100%; height: 64px; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; } .ds-brand-capsule, .ds-utility-capsule { position: relative; display: inline-flex; height: 48px; align-items: center; border-radius: 9999px; background: var(--glass-chrome, rgba(255, 255, 255, 0.5)); backdrop-filter: blur(28px) saturate(215%) brightness(1.04); -webkit-backdrop-filter: blur(28px) saturate(215%) brightness(1.04); box-shadow: var(--glass-chrome-shadow, inset 0 1.5px 0 rgba(255, 255, 255, 0.96), inset 1px 0 0 rgba(255, 255, 255, 0.58), inset 0 -1px 0 rgba(10, 26, 19, 0.085), 0 0 0 0.75px rgba(12, 32, 22, 0.075), 0 12px 28px -10px rgba(10, 26, 19, 0.17), 0 2px 6px -1px rgba(10, 26, 19, 0.06)); } .ds-brand-capsule { gap: 10px; padding: 0 16px 0 8px; border: none; cursor: pointer; transition: background-color 180ms ease, transform 180ms ease; } .ds-brand-capsule:hover { background: var(--glass-chrome-hover, rgba(255, 255, 255, 0.72)); } .ds-brand-capsule:active { transform: scale(0.96); } .ds-brand-capsule:focus-visible, .ds-utility-btn:focus-visible { outline: 2px solid var(--ring, #127a3b); outline-offset: 2px; } .ds-mark { width: 32px; height: 32px; flex-shrink: 0; } .ds-brand-name { font-family: var(--font-heading, -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", \"Figtree\", system-ui, sans-serif); font-size: 18px; font-weight: 700; letter-spacing: -0.025em; color: var(--foreground, #0b1310); } .ds-utility-capsule { gap: 8px; padding: 0 2px; } .ds-utility-btn { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; border: none; border-radius: 9999px; background: transparent; color: var(--muted-foreground, #3f5248); text-decoration: none; cursor: pointer; transition: background-color 180ms ease, color 180ms ease, transform 180ms ease; } .ds-utility-btn:hover { background: rgba(11, 19, 16, 0.06); color: var(--foreground, #0b1310); } .ds-utility-btn:active { transform: scale(0.9); } .ds-utility-btn svg { width: 18px; height: 18px; }"
+    },
+    {
+      "name": "Segmented Liquid Glass Resource Tabs",
+      "kind": "nav",
+      "refersTo": "tabs-segmented-track",
+      "description": "52px translucent pill track (4px pad) with sliding 44px convex glass thumb and full-opacity tabular counts.",
+      "html": "<div role=\"tablist\" class=\"ds-seg-track\"><button role=\"tab\" aria-selected=\"true\" type=\"button\" class=\"ds-seg-tab ds-seg-active\"><span>Tracks</span><span class=\"ds-seg-count\">10</span></button><button role=\"tab\" aria-selected=\"false\" type=\"button\" class=\"ds-seg-tab\"><span>Playlists</span><span class=\"ds-seg-count\">6</span></button><button role=\"tab\" aria-selected=\"false\" type=\"button\" class=\"ds-seg-tab\"><span>Albums</span><span class=\"ds-seg-count\">8</span></button></div>",
+      "css": ".ds-seg-track { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; height: 52px; padding: 4px; border-radius: 9999px; background: var(--glass-segmented-track, rgba(255, 255, 255, 0.46)); backdrop-filter: blur(22px) saturate(190%); -webkit-backdrop-filter: blur(22px) saturate(190%); box-shadow: var(--glass-segmented-track-shadow, inset 0 1px 2px rgba(10, 26, 19, 0.08), inset 0 -1px 0 rgba(255, 255, 255, 0.75), 0 0 0 0.75px rgba(12, 32, 22, 0.07)); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", \"Figtree\", system-ui, sans-serif); } .ds-seg-tab { position: relative; display: inline-flex; height: 44px; align-items: center; justify-content: center; gap: 4px; padding: 0 8px; border: none; border-radius: 9999px; background: transparent; color: var(--muted-foreground, #3f5248); font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; transition: color 200ms ease, background-color 200ms ease; } .ds-seg-tab:hover { color: var(--foreground, #0b1310); } .ds-seg-tab:focus-visible { outline: 2px solid var(--ring, #127a3b); outline-offset: 2px; } .ds-seg-active { background: var(--glass-segmented-thumb, rgba(255, 255, 255, 0.88)); color: var(--foreground, #0b1310); box-shadow: var(--glass-segmented-thumb-shadow, inset 0 1.25px 0 rgba(255, 255, 255, 0.98), inset 0 -1px 0 rgba(10, 26, 19, 0.06), 0 4px 12px -3px rgba(10, 26, 19, 0.14), 0 1px 3px rgba(10, 26, 19, 0.06)); } .ds-seg-count { font-size: 12px; font-weight: 600; }"
+    },
+    {
+      "name": "Frosted Glass Track Sheet & Selectable Rows",
+      "kind": "card",
+      "refersTo": "row-track",
+      "description": "24px frosted glass sheet with 12px row padding, 12px concentric 44px covers, circular emerald selection checkboxes, and 102px inset hairlines.",
+      "html": "<div class=\"ds-sheet\"><button type=\"button\" role=\"checkbox\" aria-checked=\"true\" class=\"ds-row ds-row-selected\"><span class=\"ds-check ds-check-on\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6 9 17l-5-5\"/></svg></span><svg class=\"ds-thumb\" viewBox=\"0 0 44 44\" aria-hidden=\"true\"><rect width=\"44\" height=\"44\" rx=\"12\" fill=\"#127a3b\"/><circle cx=\"22\" cy=\"22\" r=\"10\" fill=\"none\" stroke=\"#f5fbf7\" stroke-width=\"2.5\" opacity=\"0.9\"/><circle cx=\"22\" cy=\"22\" r=\"3\" fill=\"#22e568\"/></svg><span class=\"ds-meta\"><span class=\"ds-name\">Midnight City</span><span class=\"ds-artist\">M83</span></span><span class=\"ds-dur\">4:03</span></button><button type=\"button\" role=\"checkbox\" aria-checked=\"false\" class=\"ds-row ds-row-divider\"><span class=\"ds-check\" aria-hidden=\"true\"></span><svg class=\"ds-thumb\" viewBox=\"0 0 44 44\" aria-hidden=\"true\"><rect width=\"44\" height=\"44\" rx=\"12\" fill=\"#1b231f\"/><circle cx=\"22\" cy=\"22\" r=\"10\" fill=\"none\" stroke=\"#a3b7ac\" stroke-width=\"2.5\"/><circle cx=\"22\" cy=\"22\" r=\"3\" fill=\"#6cf09c\"/></svg><span class=\"ds-meta\"><span class=\"ds-name\">Intro</span><span class=\"ds-artist\">The xx</span></span><span class=\"ds-dur\">2:07</span></button></div>",
+      "css": ".ds-sheet { overflow: hidden; border-radius: 24px; background: var(--glass-surface, rgba(255, 255, 255, 0.72)); backdrop-filter: blur(26px) saturate(185%); -webkit-backdrop-filter: blur(26px) saturate(185%); box-shadow: var(--glass-surface-shadow, inset 0 1.25px 0 rgba(255, 255, 255, 0.92), inset 0 -1px 0 rgba(12, 32, 22, 0.045), 0 0 0 1px rgba(255, 255, 255, 0.62), 0 12px 32px -14px rgba(10, 26, 19, 0.12), 0 2px 8px -2px rgba(10, 26, 19, 0.05)); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", \"Figtree\", system-ui, sans-serif); } .ds-row { position: relative; display: flex; width: 100%; min-height: 68px; align-items: center; gap: 12px; padding: 12px; border: none; background: transparent; text-align: left; cursor: pointer; transition: background-color 200ms ease; } .ds-row:hover { background: rgba(11, 19, 16, 0.04); } .ds-row:active { background: rgba(11, 19, 16, 0.075); } .ds-row:focus-visible { outline: 2px solid var(--ring, #127a3b); outline-offset: -2px; } .ds-row-selected { background: rgba(18, 122, 59, 0.044); } .ds-row-selected:hover { background: rgba(18, 122, 59, 0.06); } .ds-row-divider::before { content: \"\"; position: absolute; left: 102px; right: 12px; top: 0; height: 1px; background: var(--separator, rgba(14, 36, 26, 0.085)); pointer-events: none; } .ds-check { display: inline-flex; width: 22px; height: 22px; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 9999px; border: 1px solid var(--input, rgba(14, 36, 26, 0.18)); background: rgba(235, 241, 243, 0.4); transition: background-color 150ms ease, border-color 150ms ease; } .ds-check-on { border-color: var(--primary, #127a3b); background: var(--primary, #127a3b); color: var(--primary-foreground, #ffffff); box-shadow: 0 2px 8px -2px rgba(18, 122, 59, 0.45); } .ds-check-on svg { width: 14px; height: 14px; } .ds-thumb { width: 44px; height: 44px; flex-shrink: 0; border-radius: 12px; } .ds-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .ds-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; color: var(--foreground, #0b1310); } .ds-artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted-foreground, #3f5248); } .ds-dur { flex-shrink: 0; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted-foreground, #3f5248); }"
+    },
+    {
+      "name": "Status & Selection Count Chips",
+      "kind": "chip",
+      "refersTo": "chip-status-queued",
+      "description": "Ringed translucent status pills pairing semantic ink with Lucide icons and tabular selection badges.",
+      "html": "<div class=\"ds-chips\"><span class=\"ds-chip ds-chip-count\">12 of 24</span><span class=\"ds-chip ds-chip-queued\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><polyline points=\"12 6 12 12 16 14\"/></svg>Queued</span><span class=\"ds-chip ds-chip-failed\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"12\" y1=\"8\" x2=\"12\" y2=\"12\"/><line x1=\"12\" y1=\"16\" x2=\"12.01\" y2=\"16\"/></svg>Failed</span></div>",
+      "css": ".ds-chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", \"Figtree\", system-ui, sans-serif); } .ds-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 9999px; font-size: 12px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; } .ds-chip svg { width: 14px; height: 14px; flex-shrink: 0; } .ds-chip-count { background: var(--primary-soft, rgba(18, 122, 59, 0.11)); color: var(--primary-soft-foreground, #0b5d2b); font-weight: 700; box-shadow: inset 0 0 0 1px rgba(18, 122, 59, 0.14); } .ds-chip-queued { background: var(--status-pending-soft, rgba(217, 119, 6, 0.13)); color: var(--status-pending, #854d0e); box-shadow: inset 0 0 0 1px rgba(133, 77, 14, 0.18); } .ds-chip-failed { background: var(--destructive-soft, rgba(220, 38, 38, 0.11)); color: var(--destructive, #b91c1c); box-shadow: inset 0 0 0 1px rgba(185, 28, 28, 0.2); }"
+    },
+    {
+      "name": "Live Activity Glass Capsule",
+      "kind": "custom",
+      "refersTo": "capsule-live-activity",
+      "description": "24px smoked-obsidian Liquid Glass batch progress capsule (12px pad, 12px cover) with vivid emerald bar and tabular readout.",
+      "html": "<div role=\"status\" aria-live=\"polite\" class=\"ds-capsule\"><svg class=\"ds-capsule-art\" viewBox=\"0 0 40 40\" aria-hidden=\"true\"><rect width=\"40\" height=\"40\" rx=\"12\" fill=\"#127a3b\"/><path d=\"M11 15c6-2.2 12-2.2 18 0\" stroke=\"#f5fbf7\" stroke-width=\"2.8\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M14 21c4-1.4 8-1.4 12 0\" stroke=\"#f5fbf7\" stroke-width=\"2.8\" stroke-linecap=\"round\" fill=\"none\" opacity=\"0.85\"/><path d=\"M20 24v8m0 0-4-4m4 4 4-4\" stroke=\"#22e568\" stroke-width=\"2.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/></svg><div class=\"ds-capsule-body\"><div class=\"ds-capsule-top\"><span class=\"ds-capsule-title\"><svg class=\"ds-capsule-spin\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/></svg><span>Saving 7 of 12 songs</span></span><span class=\"ds-capsule-pct\">58%</span></div><p class=\"ds-capsule-sub\">Now saving: Midnight City</p><div class=\"ds-capsule-track\"><div class=\"ds-capsule-bar\" style=\"width: 58%\"></div></div></div></div>",
+      "css": ".ds-capsule { position: relative; display: flex; width: 100%; align-items: center; gap: 12px; overflow: hidden; padding: 12px; border-radius: 24px; background: var(--capsule, rgba(14, 21, 18, 0.8)); color: var(--capsule-foreground, #f5fbf7); backdrop-filter: blur(28px) saturate(200%); -webkit-backdrop-filter: blur(28px) saturate(200%); box-shadow: var(--glass-capsule-shadow, inset 0 1.25px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(0, 0, 0, 0.35), 0 0 0 0.75px rgba(255, 255, 255, 0.1), 0 16px 36px -10px rgba(8, 18, 13, 0.36)); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", \"Figtree\", system-ui, sans-serif); } .ds-capsule::after { content: \"\"; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(165deg, rgba(255, 255, 255, 0.14) 0%, transparent 42%); pointer-events: none; } .ds-capsule-art { position: relative; z-index: 1; width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; } .ds-capsule-body { position: relative; z-index: 1; flex: 1; min-width: 0; } .ds-capsule-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .ds-capsule-title { display: inline-flex; min-width: 0; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; } .ds-capsule-spin { width: 14px; height: 14px; flex-shrink: 0; color: var(--primary-vivid, #22e568); } .ds-capsule-pct { flex-shrink: 0; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--primary-vivid, #22e568); } .ds-capsule-sub { margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--capsule-muted, #b4c8bc); } .ds-capsule-track { margin-top: 8px; height: 6px; width: 100%; overflow: hidden; border-radius: 9999px; background: rgba(255, 255, 255, 0.16); } .ds-capsule-bar { height: 100%; border-radius: 9999px; background: var(--primary-vivid, #22e568); transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1); }"
+    },
+    {
+      "name": "Liquid Row-Fill Progress",
+      "kind": "custom",
+      "description": "Full-row GPU scaleX translucent emerald fill sweep with spinning loader and bold tabular percentage showing real-time per-track WebSocket progress.",
+      "html": "<div class=\"ds-row-fill\"><span class=\"ds-row-fill-bar\" style=\"transform: scaleX(0.68)\" aria-hidden=\"true\"></span><svg class=\"ds-row-fill-thumb\" viewBox=\"0 0 44 44\" aria-hidden=\"true\"><rect width=\"44\" height=\"44\" rx=\"12\" fill=\"#127a3b\"/></svg><span class=\"ds-row-fill-meta\"><span class=\"ds-row-fill-name\">Midnight City</span><span class=\"ds-row-fill-artist\">M83 · Saving MP3…</span></span><span class=\"ds-row-fill-pct\" role=\"progressbar\" aria-valuenow=\"68\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-label=\"Downloading 68%\">68%</span></div>",
+      "css": ".ds-row-fill { position: relative; display: flex; width: 100%; min-height: 68px; align-items: center; gap: 12px; padding: 12px; overflow: hidden; border-radius: 16px; background: rgba(18, 122, 59, 0.04); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"SF Pro Display\", \"Figtree\", system-ui, sans-serif); } .ds-row-fill-bar { position: absolute; inset: 0; z-index: 0; transform-origin: left; background: linear-gradient(90deg, rgba(18, 122, 59, 0.14), rgba(18, 122, 59, 0.22), rgba(18, 122, 59, 0.3)); transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-row-fill-thumb { position: relative; z-index: 1; width: 44px; height: 44px; flex-shrink: 0; border-radius: 12px; } .ds-row-fill-meta { position: relative; z-index: 1; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .ds-row-fill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; color: var(--foreground, #0b1310); } .ds-row-fill-artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted-foreground, #3f5248); } .ds-row-fill-pct { position: relative; z-index: 1; flex-shrink: 0; font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--primary-soft-foreground, #0b5d2b); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Luminous Pocket Glass",
+    "overview": "Spotidex translates Apple iOS 26 Liquid Glass into a calm, one-handed browser music utility where floating curved optical capsules, a sliding segmented pill switcher, and a Spotlight-inspired search-and-paste dock refract live album artwork and soft mineral-emerald ambient light. Every pixel is tuned for immediate operation: a visitor opens the app onto a radically distilled canvas with one unmistakable action, glides through swipeable Spotify results, cherry-picks collection tracks, and watches real-time WebSocket progress until their tagged MP3 or ZIP saves.\n\nThis system replaces opaque grouped card stacks and explicitly refuses two web-utility failures: sketchy downloader clutter (promotional banners, fake bitrate selectors, ad chrome) and bloated AI-generated landing grids (feature-bullet cards, eyebrow kickers, redundant paste buttons). Instead, optical clarity does the framing—layered translucent materials separate floating controls from readable content sheets, concentric radii keep nested elements optically continuous, and calibrated emerald glass actions carry unmistakable contrast in both bright daylight and dark rooms.\n\nBoth Light (Mineral Porcelain Glass) and Dark (Obsidian Optical Glass) modes are first-class peers governed by `ThemeProvider` (defaulting to `prefers-color-scheme` with a persistent `spotidex-theme` toggle), alongside full Apple HIG fallbacks for `prefers-reduced-transparency` and `prefers-reduced-motion`.",
+    "keyCharacteristics": [
+      "Four-layer optical Liquid Glass hierarchy: drifting ambient artwork backdrop (`AmbientBackdrop` with `contain: strict`), high-legibility frosted content sheets (`.lg-surface`), curved specular floating chrome (`.lg-glass`, `.lg-dock`, `.lg-segmented-track`), and optical emerald or smoked-obsidian action capsules (`.lg-emerald-btn`, `.lg-capsule`).",
+      "Strict concentric curvature (`innerRadius + padding === outerRadius`) across every glass sheet, hero track card, matched `48px` header capsule, `52px` segmented track, and `56px` search dock.",
+      "Calibrated dual-mode Spotify-inspired emeralds (`#137a3a` to `#0d612d` with `#ffffff` in Light; `#2be46d` to `#1ac756` with `#05160b` in Dark) paired with full-opacity tabular numerals and icon-paired semantic status chips.",
+      "Radically minimal idle centerpiece (`Save Spotify offline.` plus one quiet functional subtitle line) with zero feature-bullet cards, eyebrow labels, or duplicate paste controls.",
+      "Critically damped `motion/react` spring choreography (`LIQUID_FLUID`, `LIQUID_TAB_SLIDE`, `LIQUID_SNAPPY`) that never sets CSS `filter` on parent wrappers so child `backdrop-filter` glass continuously refracts the backdrop."
+    ],
+    "rules": [
+      {
+        "name": "The Calibrated Dual-Emerald Contrast Rule",
+        "body": "Light mode pairs the calibrated optical emerald gradient (`#137a3a` to `#0d612d`, solid `#127a3b`) with Pure White ink (`#ffffff`, `>= 5.2:1`), while Dark mode elevates to the luminous emerald gradient (`#2be46d` to `#1ac756`, solid `#1ed760`) paired exclusively with Obsidian Emerald Ink (`#05160b`, `> 10.5:1`). Reserve Emerald Vivid (`#22e568`) for dark capsule interiors and progress tracks, and keep segmented tab count numerals at full opacity in `--muted-foreground` or `--foreground`—never dim them with low-alpha opacity classes.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tinted-Status Pairing Rule",
+        "body": "Every download and batch state combines a translucent semantic tint (`--status-success-soft`, `--status-pending-soft`, `--destructive-soft`), a subtle `1px` inset ring, calibrated foreground ink, a Lucide icon, and an explicit text label or tabular numeral so state is never communicated by color alone.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular-Telemetry Rule",
+        "body": "Every duration, track count, tab badge, and WebSocket progress percentage applies `.tabular` (`font-variant-numeric: tabular-nums`) so rows and progress readouts never jitter while numbers tick.",
+        "section": "typography"
+      },
+      {
+        "name": "The Anti-Zoom Input Rule",
+        "body": "The floating dock `<input>` stays at `16px` (`1rem`) minimum across all breakpoints so iOS Safari never triggers involuntary viewport zoom on focus.",
+        "section": "typography"
+      },
+      {
+        "name": "The Distilled Idle Centerpiece Rule",
+        "body": "The idle screen renders only the centered Display headline (`Save Spotify offline.`) and one concise functional subtitle (`Search or paste a Spotify link to download tagged MP3s and ZIPs.`)—never feature-bullet grids, eyebrow kickers, or duplicate paste cards competing with the floating glass dock.",
+        "section": "typography"
+      },
+      {
+        "name": "The Thumb-Zone Anchor Rule",
+        "body": "On mobile, the `56px` Liquid Glass search-and-paste dock remains anchored at the bottom safe area (`max(0.875rem, env(safe-area-inset-bottom))`) for effortless one-handed reach across every state; on desktop idle (`>= 768px`), it centers tightly below the minimal headline (`28px` gap) and drops cleanly to the bottom anchor once results or resources load.",
+        "section": "layout"
+      },
+      {
+        "name": "The Four-Layer Optical Glass Rule",
+        "body": "Keep visual hierarchy crisp by assigning every element to exactly one optical layer: drifting artwork/mesh at Layer 0 (`AmbientBackdrop`), readable content on Layer 1 (`.lg-surface`), navigation and dock controls on Layer 2 (`.lg-glass`, `.lg-dock`, `.lg-segmented-track`), and primary emerald or Live Activity status on Layer 3 (`.lg-emerald-btn`, `.lg-capsule`).",
+        "section": "elevation"
+      },
+      {
+        "name": "The Backdrop-Root Prevention Rule",
+        "body": "Never set CSS `filter` on motion wrappers or layout ancestors enclosing `backdrop-filter` glass children—creating a Backdrop Root breaks live refraction of `AmbientBackdrop`. Sheet transitions (`LIQUID_SHEET_VARIANTS`) animate `opacity`, `y`, and `scale` only.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Concentric Nesting Rule",
+        "body": "Every nested rounded element inside a glass sheet, card, track, or capsule must satisfy `innerRadius + padding === outerRadius` (`12 + 12 = 24px` sheets, `14 + 14 = 28px` hero track card, `16 + 8 = 24px` brand capsule, `22 + 2 = 24px` utility capsule, `22 + 4 = 26px` segmented track, `22 + 6 = 28px` search dock).",
+        "section": "shapes"
+      },
+      {
+        "name": "The Aligned-Inset Hairline Rule",
+        "body": "List separators begin at the exact leading edge of track titles (`68px` / `4.25rem` beside `44px` covers; `102px` / `6.375rem` when `22px` selection circles precede covers) and stop `12px` (`0.75rem`) from the trailing edge so dividers never slice across artwork.",
+        "section": "shapes"
+      }
+    ],
+    "dos": [
+      "Do assign every surface to the four-layer Liquid Glass hierarchy (`AmbientBackdrop` with `[contain:strict]`, `.lg-surface` sheets, `.lg-glass`/`.lg-dock`/`.lg-segmented-track` chrome, `.lg-emerald-btn`/`.lg-capsule` actions) and keep `prefers-reduced-transparency` solid overrides synchronized.",
+      "Do enforce the exact concentric nesting equation (`innerRadius + padding === outerRadius`): `24px` sheets with `12px` pad and `12px` thumbs, `28px` hero track card with `14px` pad and `14px` artwork, `48px` matched header capsules, `52px` segmented track (`4px` pad / `44px` triggers), and `56px` search dock (`6px` inset / `44px` pill).",
+      "Do pair Light optical emerald (`#137a3a` to `#0d612d`, solid `#127a3b`) with Pure White (`#ffffff`) and Dark optical emerald (`#2be46d` to `#1ac756`, solid `#1ed760`) with Obsidian Emerald Ink (`#05160b`), keeping tab counts at full opacity.",
+      "Do align row dividers inside `.lg-surface` sheets with `.lg-inset-divider` (`68px` left, `12px` right) or `.lg-inset-divider-wide` (`102px` left, `12px` right when selection checkboxes are present).",
+      "Do wrap motion trees in `<MotionConfig reducedMotion=\"user\">`, keep `inert` on inactive swipe panels, keep the select-all checkbox supporting `aria-checked=\"mixed\"`, and apply `.tabular` to every duration, count, and live progress readout.",
+      "Do keep the idle state distilled to the single Display headline (`Save Spotify offline.`) and one quiet functional subtitle line above the floating search-and-paste dock."
+    ],
+    "donts": [
+      "Don't place white text on Luminous Emerald (`#1ed760`), Emerald Vivid (`#22e568`), or the Dark emerald gradient (`#2be46d` to `#1ac756`)—always use Obsidian Emerald Ink (`#05160b`).",
+      "Don't apply CSS `filter` to ancestor containers or motion wrappers holding `backdrop-filter` glass layers, which creates a Backdrop Root and breaks live `AmbientBackdrop` refraction.",
+      "Don't dim segmented tab result counts with reduced-opacity utility classes or break the `48px` matched height across header capsules.",
+      "Don't add marketing cards, feature-bullet rows, eyebrow kickers, duplicate paste buttons, or UI controls for nonexistent backend features (audio previews, bitrate selectors, accounts, download history).",
+      "Don't drop search or form input text below `16px` (`1rem`), omit `prefers-reduced-transparency` / `prefers-reduced-motion` fallbacks on new glass primitives, or convey queued, completed, or failed status by color alone.",
+      "Don't run full-bleed `0px`-inset dividers beneath album thumbnails or bypass concentric radius math when nesting artwork inside glass cards."
+    ]
+  }
+}

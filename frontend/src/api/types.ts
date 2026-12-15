@@ -24,17 +24,27 @@ export type TrackDownloadProgress = {
   duration_seconds: number;
 };
 
+export type DownloadJobStatus =
+  | "pending"
+  | "downloading"
+  | "packaging"
+  | "completed"
+  | "failed";
+
 export type DownloadJob = {
   job_id: string;
   name: string;
   type: "track" | "playlist" | "album";
-  status: "pending" | "downloading" | "completed" | "failed";
+  status: DownloadJobStatus;
   total: number;
   completed: number;
   failed: number;
   tracks: TrackDownloadProgress[];
   created_at: string;
   overall_progress: number;
+  filename?: string | null;
+  file_size?: number | null;
+  expires_at?: string | null;
 };
 
 export type PlaylistModel = {

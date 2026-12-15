@@ -6,20 +6,28 @@ import { EmptyResult } from "../EmptyResult";
 type TracksPanelProps = {
   tracks: TrackModel[];
   onSelect: (resource: SpotifyResource) => void;
+  isActive?: boolean;
 };
 
-export function TracksPanel({ tracks, onSelect }: TracksPanelProps) {
+export function TracksPanel({
+  tracks,
+  onSelect,
+  isActive = true,
+}: TracksPanelProps) {
   return (
     <div
-      className="w-full shrink-0 h-full snap-start snap-always"
+      id="spotidex-panel-tracks"
+      aria-labelledby="spotidex-tab-tracks"
+      inert={!isActive}
+      className="h-full w-full shrink-0 snap-start snap-always overflow-y-auto"
       role="tabpanel"
-      aria-label="Tracks"
     >
-      <div className="flex flex-col gap-0 h-full overflow-y-auto">
-        {tracks.map((track) => (
+      <div className="flex min-h-full flex-col pb-4">
+        {tracks.map((track, index) => (
           <TrackResultItem
             key={track.spotify_id}
             track={track}
+            isFirst={index === 0}
             onClick={() => onSelect({ type: "track", id: track.spotify_id })}
           />
         ))}

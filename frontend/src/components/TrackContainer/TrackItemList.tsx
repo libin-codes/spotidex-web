@@ -1,25 +1,48 @@
 import { useMemo } from "react";
-import { ItemGroup } from "../ui/item";
+import { AnimatePresence, motion } from "motion/react";
+import { AlertCircle, Check, Clock, Minus } from "lucide-react";
 import TrackItem from "./TrackItem";
-import { CardContent } from "../ui/card";
-import type { TrackDownloadProgress, TrackModel } from "@/api/types";
+import { LIQUID_SNAPPY } from "@/lib/motion";
+import { cn } from "@/lib/utils";
+import type { DownloadJob, TrackDownloadProgress, TrackModel } from "@/api/types";
 
 const STATUS_ORDER: Record<string, number> = {
   downloading: 0,
   pending: 1,
-  completed: 2,
-  failed: 3,
+  failed: 2,
+  completed: 3,
 };
 
 type TrackItemListProps = {
   tracks: TrackModel[];
-  onChange?: (selectedIds: string[]) => void;
   onToggle: (id: string) => void;
   selectedIds: Set<string>;
-  jobTracks?: TrackDownloadProgress[];
+  selectedCount: number;
+  totalTracks: number;
+  isAllSelected: boolean;
+  onToggleAll: () => void;
+  job?: DownloadJob | null;
 };
 
-export default function TrackItemList({ tracks, onToggle, selectedIds, jobTracks }: TrackItemListProps) {
+export default function TrackItemList({
+  tracks,
+  onToggle,
+  selectedIds,
+  selectedCount,
+  totalTracks,
+  isAllSelected,
+  onToggleAll,
+  job,
+}: TrackItemListProps) {
+  const jobTracks = job?.tracks;
+  const isJobActive =
+    !!job &&
+    (job.status === "pending" ||
+      job.status === "downloading" ||
+      job.status === "packaging" ||
+      job.status === "completed" ||
+      job.status === "failed");
+
   const trackStatusMap = useMemo(() => {
     const map = new Map<string, TrackDownloadProgress>();
     for (const t of jobTracks ?? []) map.set(t.spotify_id, t);
@@ -40,21 +63,107 @@ export default function TrackItemList({ tracks, onToggle, selectedIds, jobTracks
     });
   }, [visibleTracks, trackStatusMap]);
 
+  const pendingCount = useMemo(
+    () => (job?.tracks ?? []).filter((t) => t.status === "pending").length,
+    [job?.tracks]
+  );
+
   return (
-    <CardContent className="flex-1 h-full p-0 min-h-0 ">
-      <ItemGroup className="gap-0 h-full overflow-y-auto">
-        {sortedTracks.map((track) => {
-          return (
+    <section
+      aria-label="Tracklist"
+      className="lg-surface flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      {isJobActive ? (
+        <div className="tabular flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-separator px-3 py-2.5 text-[12.5px] font-semibold">
+          <div className="flex items-center gap-3.5">
+            <span className="inline-flex items-center gap-1.5 text-status-success">
+              <Check className="size-3.5" strokeWidth={2.6} aria-hidden="true" />
+              {job!.completed} Ready
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-status-pending">
+              <Clock className="size-3.5" strokeWidth={2.2} aria-hidden="true" />
+              {pendingCount} Queued
+            </span>
+            {job!.failed > 0 && (
+              <span className="inline-flex items-center gap-1.5 text-destructive">
+                <AlertCircle className="size-3.5" strokeWidth={2.2} aria-hidden="true" />
+                {job!.failed} Failed
+              </span>
+            )}
+          </div>
+          <span className="text-muted-foreground">
+            {job!.total} {job!.total === 1 ? "track" : "tracks"}
+          </span>
+        </div>
+      ) : (
+        <div className="flex shrink-0 items-center justify-between border-b border-separator px-3 py-1">
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={
+              isAllSelected ? true : selectedCount > 0 ? "mixed" : false
+            }
+            onClick={onToggleAll}
+            className="lg-press inline-flex min-h-11 items-center gap-2.5 pr-2 text-[13.5px] font-semibold text-foreground cursor-pointer"
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "inline-flex size-5 items-center justify-center rounded-full border transition-all duration-150",
+                isAllSelected || selectedCount > 0
+                  ? "border-primary bg-primary text-primary-foreground shadow-[0_2px_8px_-2px_rgba(18,122,59,0.45)]"
+                  : "border-input bg-background/40"
+              )}
+            >
+              <AnimatePresence mode="wait" initial={false}>
+                {isAllSelected ? (
+                  <motion.span
+                    key="check-all"
+                    initial={{ scale: 0.4, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.4, opacity: 0 }}
+                    transition={LIQUID_SNAPPY}
+                    className="inline-flex"
+                  >
+                    <Check className="size-3" strokeWidth={3} />
+                  </motion.span>
+                ) : selectedCount > 0 ? (
+                  <motion.span
+                    key="mixed-all"
+                    initial={{ scale: 0.4, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.4, opacity: 0 }}
+                    transition={LIQUID_SNAPPY}
+                    className="inline-flex"
+                  >
+                    <Minus className="size-3" strokeWidth={3} />
+                  </motion.span>
+                ) : null}
+              </AnimatePresence>
+            </span>
+            <span>{isAllSelected ? "Deselect all" : "Select all"}</span>
+          </button>
+
+          <span className="tabular rounded-full bg-primary-soft px-2.5 py-1 text-[12px] font-bold text-primary-soft-foreground ring-1 ring-inset ring-primary/14">
+            {selectedCount} of {totalTracks}
+          </span>
+        </div>
+      )}
+
+      <div className="relative min-h-0 flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,black_calc(100%-18px),transparent_100%)]">
+        <div className="pb-5">
+          {sortedTracks.map((track, index) => (
             <TrackItem
               key={track.spotify_id}
               track={track}
+              isFirst={index === 0}
               isSelected={selectedIds.has(track.spotify_id)}
               onSelectChange={() => onToggle(track.spotify_id)}
               trackStatus={trackStatusMap.get(track.spotify_id) ?? "idle"}
             />
-          );
-        })}
-      </ItemGroup>
-    </CardContent>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }

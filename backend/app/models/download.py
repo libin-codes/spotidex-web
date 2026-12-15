@@ -29,6 +29,7 @@ class DownloadJobType(str, Enum):
 class DownloadStatus(str, Enum):
     PENDING = "pending"
     DOWNLOADING = "downloading"
+    PACKAGING = "packaging"
     COMPLETED = "completed"
     FAILED = "failed"
 
@@ -44,6 +45,9 @@ class DownloadJob(BaseModel):
     tracks: List[TrackDownloadProgress]
     created_at: str
     overall_progress: float = 0.0
+    filename: str | None = None
+    file_size: int | None = None
+    expires_at: str | None = None
 
 
 class DownloadResponse(BaseModel):

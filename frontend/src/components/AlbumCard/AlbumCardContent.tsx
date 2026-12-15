@@ -1,7 +1,6 @@
 import { useDownload } from "@/hooks/use-download";
 import { useTrackSelection } from "@/hooks/use-track-selection";
 import { useCallback, useEffect } from "react";
-import { Card } from "../ui/card";
 import TrackContainerHeader from "../TrackContainer/TrackContainerHeader";
 import TrackItemList from "../TrackContainer/TrackItemList";
 import TrackContainerFooter from "../TrackContainer/TrackContainerFooter";
@@ -17,10 +16,14 @@ export default function AlbumCardContent({
   const { selectedIds, selectedCount, isAllSelected, toggle, toggleAll } =
     useTrackSelection(album.tracks.map((t) => t.spotify_id));
 
-  const { job, downloadAlbum, isPending } = useDownload();
+  const { job, fileUrl, isExpired, onManualSave, downloadAlbum, reset, isPending } =
+    useDownload();
 
   const isDownloading =
-    isPending || job?.status === "downloading" || job?.status === "pending";
+    isPending ||
+    job?.status === "downloading" ||
+    job?.status === "pending" ||
+    job?.status === "packaging";
 
   useEffect(() => {
     onDownloadingChange?.(isDownloading);
@@ -28,7 +31,7 @@ export default function AlbumCardContent({
 
   const handleDownload = useCallback(() => {
     const selectedTracks = album.tracks.filter((t) =>
-      selectedIds.has(t.spotify_id),
+      selectedIds.has(t.spotify_id)
     );
     downloadAlbum({
       ...album,
@@ -38,26 +41,36 @@ export default function AlbumCardContent({
   }, [album, selectedIds, downloadAlbum]);
 
   return (
-    <Card className="w-full h-full min-h-0 no-scrollbar p-0 gap-0" size="sm">
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
       <TrackContainerHeader
         title={album.name}
         subtitle={album.artists.join(", ")}
         cover_url={album.cover_url}
         totalTracks={album.length}
-        isAllSelected={isAllSelected}
-        onToggleChange={() => toggleAll()}
-        selectedCount={selectedCount}
-        job={job}
+        durationSeconds={album.duration_seconds}
+        kindLabel="Album"
       />
       <TrackItemList
         tracks={album.tracks}
-        onToggle={(id) => {
-          toggle(id);
-        }}
+        onToggle={toggle}
         selectedIds={selectedIds}
-        jobTracks={job?.tracks}
+        selectedCount={selectedCount}
+        totalTracks={album.length}
+        isAllSelected={isAllSelected}
+        onToggleAll={toggleAll}
+        job={job}
       />
-      <TrackContainerFooter job={job} onDownloadClick={handleDownload} selectedCount={selectedCount} />
-    </Card>
+      <TrackContainerFooter
+        job={job}
+        isPending={isPending}
+        fileUrl={fileUrl}
+        isExpired={isExpired}
+        onDownloadClick={handleDownload}
+        onManualSave={onManualSave}
+        onReset={reset}
+        selectedCount={selectedCount}
+        coverUrl={album.cover_url}
+      />
+    </div>
   );
 }

@@ -1,35 +1,37 @@
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { useEffect } from "react";
+import { AlertCircle, Disc3, RotateCcw } from "lucide-react";
 import { DownloadButton } from "@/components/DownloadButton";
-import { Calendar, Clock, DiscAlbum } from "lucide-react";
 import { useTrack } from "@/hooks/use-track";
 import { useDownload } from "@/hooks/use-download";
+import { useLiquidPointer } from "@/lib/motion";
+import { getTrackDurationString } from "@/lib/utils";
 import { TrackCardSkeleton } from "./TrackCardSkeleton";
-import { useEffect } from "react";
 
 type TrackCardProps = {
   trackId: string;
   onLoadingChange?: (isLoading: boolean) => void;
   onDownloadingChange?: (isDownloading: boolean) => void;
+  onCoverChange?: (coverUrl: string | null) => void;
+  onClear?: () => void;
 };
 
 export function TrackCard({
   trackId,
   onLoadingChange,
   onDownloadingChange,
+  onCoverChange,
+  onClear,
 }: TrackCardProps) {
-  const { data: track, isLoading } = useTrack(trackId);
-  const { download, job, isPending } = useDownload();
+  const { data: track, isLoading, isError, refetch } = useTrack(trackId);
+  const { download, job, fileUrl, isExpired, onManualSave, isPending } =
+    useDownload();
+  const cardGlare = useLiquidPointer<HTMLElement>();
 
   const isDownloading =
-    isPending || job?.status === "downloading" || job?.status === "pending";
+    isPending ||
+    job?.status === "downloading" ||
+    job?.status === "pending" ||
+    job?.status === "packaging";
 
   useEffect(() => {
     onDownloadingChange?.(isDownloading);
@@ -39,66 +41,106 @@ export function TrackCard({
     onLoadingChange?.(isLoading);
   }, [isLoading, onLoadingChange]);
 
+  useEffect(() => {
+    onCoverChange?.(track?.cover_url ?? null);
+    return () => onCoverChange?.(null);
+  }, [track?.cover_url, onCoverChange]);
+
   if (isLoading) {
     return <TrackCardSkeleton />;
   }
 
-  if (!track) {
-    return "Failed to load track."
+  if (isError || !track) {
+    return (
+      <div className="my-auto mx-auto w-full max-w-[420px]">
+        <div className="lg-surface flex flex-col items-center gap-3 p-6 text-center">
+          <span className="inline-flex size-12 items-center justify-center rounded-full bg-destructive-soft text-destructive">
+            <AlertCircle className="size-6" aria-hidden="true" />
+          </span>
+          <div>
+            <h2 className="text-[18px] font-bold tracking-[-0.02em] text-foreground">
+              Couldn&apos;t load this track
+            </h2>
+            <p className="mt-1 text-[14px] text-muted-foreground">
+              Check your connection or verify the Spotify track link.
+            </p>
+          </div>
+          <div className="mt-2 flex w-full gap-2.5">
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              className="lg-emerald-btn lg-press inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-full text-[14.5px] font-semibold cursor-pointer"
+            >
+              <RotateCcw className="size-4" aria-hidden="true" />
+              Try again
+            </button>
+            {onClear && (
+              <button
+                type="button"
+                onClick={onClear}
+                className="lg-glass lg-press inline-flex h-11 flex-1 items-center justify-center rounded-full text-[14.5px] font-semibold text-foreground hover:bg-(--glass-chrome-hover) cursor-pointer"
+              >
+                <span className="relative z-10">Home</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
   }
 
-  const minutes = Math.floor(track.duration_seconds / 60);
-  const remainingSeconds = track.duration_seconds % 60;
-
-  const formatedDuration = `${minutes}:${remainingSeconds.toString().padStart(2, "0")}`;
+  const formattedDuration = getTrackDurationString(track.duration_seconds);
 
   return (
-    <Card className="max-w-sm p-4 " size="sm">
-      <CardContent className="p-0 space-y-4">
-        <div className="flex items-center gap-2 justify-between px-1">
-          <div className="flex min-w-0 items-center gap-2 overflow-hidden">
-            {track.album_name && (
-              <Badge variant="secondary" className="min-w-0 shrink truncate">
-                <DiscAlbum />
-                <span className="min-w-0 truncate">{track.album_name}</span>
-              </Badge>
-            )}
-            <Badge variant="secondary" className="shrink-0">
-              <Calendar data-icon="inline-start" />
-              {track.year}
-            </Badge>
-          </div>
-          <Badge variant="secondary" className="shrink-0">
-            <Clock data-icon="inline-start" />
-            {formatedDuration}
-          </Badge>
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto py-2">
+      <article
+        {...cardGlare}
+        className="lg-surface lg-glare w-full max-w-[420px] overflow-hidden rounded-[28px] p-3.5"
+      >
+        <div className="relative z-10 overflow-hidden rounded-[14px] bg-secondary shadow-[0_14px_32px_-12px_rgba(8,22,15,0.3)] ring-1 ring-black/6 dark:ring-white/12">
+          <img
+            src={track.cover_url}
+            alt={`${track.name} cover artwork`}
+            className="aspect-square w-full object-cover"
+          />
         </div>
-        <img
-          src={track.cover_url}
-          alt={`${track.name} cover`}
-          className="z-20 aspect-square w-full rounded-2xl"
-        />
-      </CardContent>
-      <div className="flex flex-col gap-4">
-        <CardHeader className="gap-0 px-0 pl-1">
-          <CardTitle className="truncate">{track.name}</CardTitle>
-          <CardDescription className="truncate">
+
+        <div className="relative z-10 mt-4 px-0.5">
+          <h2 className="text-[22px] font-extrabold tracking-[-0.025em] leading-[1.18] text-foreground line-clamp-2">
+            {track.name}
+          </h2>
+          <p className="mt-1 text-[15.5px] font-medium text-muted-foreground truncate">
             {track.artists.join(", ")}
-          </CardDescription>
-        </CardHeader>
+          </p>
 
-        <CardFooter className="gap-1 px-0"> 
-      
+          <div className="tabular mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13.5px] text-muted-foreground">
+            {track.album_name && (
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <Disc3 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span className="truncate max-w-[210px]">{track.album_name}</span>
+              </span>
+            )}
+            {track.album_name && track.year && <span aria-hidden="true">·</span>}
+            {track.year && <span>{track.year}</span>}
+            {(track.album_name || track.year) && <span aria-hidden="true">·</span>}
+            <span className="font-medium text-foreground/85">
+              {formattedDuration}
+            </span>
+          </div>
+        </div>
 
+        <div className="relative z-10 mt-5">
           <DownloadButton
             job={job}
-            onClick={() => {
-              download(track);
-            }}
-            className="flex-1"
+            isPending={isPending}
+            fileUrl={fileUrl}
+            isExpired={isExpired}
+            idleLabel="Save MP3"
+            onClick={() => download(track)}
+            onManualSave={onManualSave}
           />
-        </CardFooter>
-      </div>
-    </Card>
+        </div>
+      </article>
+    </div>
   );
 }

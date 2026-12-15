@@ -1,18 +1,51 @@
+import re
+from urllib.parse import quote
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, StreamingResponse
-from starlette.background import BackgroundTask
+from fastapi.responses import FileResponse
 
 from app.services.download_manager import DownloadManager
 from app.models import (
     AlbumModel,
     DownloadJobType,
     DownloadResponse,
+    DownloadStatus,
     PlaylistModel,
     TrackModel,
 )
 
 router = APIRouter(prefix="/download", tags=["download"])
 manager = DownloadManager()
+
+
+def _build_content_disposition(filename: str, fallback: str = "spotidex-download.zip") -> str:
+    """Build an RFC 6266 / RFC 5987 Content-Disposition header safe for latin-1 HTTP encoding."""
+    stem, dot, ext = filename.rpartition(".")
+    raw_stem = stem if dot else filename
+    ascii_stem = raw_stem.encode("ascii", "ignore").decode("ascii")
+    ascii_stem = re.sub(r'["\\\r\n]+', "", ascii_stem)
+    ascii_stem = re.sub(r"\s+", " ", ascii_stem).strip(" ._-")
+    ascii_filename = f"{ascii_stem}.{ext}" if ascii_stem and dot else fallback
+    encoded_filename = quote(filename)
+    return f'attachment; filename="{ascii_filename}"; filename*=UTF-8\'\'{encoded_filename}'
+
+
+def _build_file_response(job_id: str) -> FileResponse:
+    job, file_path, media_type, filename = manager.prepare_file_serve(job_id)
+    fallback = (
+        "spotidex-download.mp3"
+        if job.type == DownloadJobType.TRACK
+        else "spotidex-download.zip"
+    )
+    return FileResponse(
+        path=str(file_path),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": _build_content_disposition(filename, fallback=fallback),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.post("/track", response_model=DownloadResponse)
@@ -51,6 +84,14 @@ async def download_status(websocket: WebSocket, job_id: str) -> None:
         return
 
     try:
+        if (
+            job.status in (DownloadStatus.COMPLETED, DownloadStatus.FAILED)
+            and queue.empty()
+        ):
+            await websocket.send_json(job.model_dump(mode="json"))
+            await websocket.close()
+            return
+
         while True:
             update = await queue.get()
             if update is None:
@@ -61,22 +102,11 @@ async def download_status(websocket: WebSocket, job_id: str) -> None:
         pass
 
 
+@router.head("/{job_id}/file", response_model=None)
+async def head_download_file(job_id: str) -> FileResponse:
+    return _build_file_response(job_id)
+
+
 @router.get("/{job_id}/file", response_model=None)
-async def download_file(job_id: str) -> FileResponse | StreamingResponse:
-    job, mp3_files = manager.prepare_file_serve(job_id)
-
-    if job.type == DownloadJobType.TRACK:
-        return FileResponse(
-            path=str(mp3_files[0]),
-            media_type="audio/mpeg",
-            filename=mp3_files[0].name,
-            background=BackgroundTask(manager.remove_job_dir, job_id),
-        )
-
-    buf, zip_name = manager.build_zip(job_id)
-    return StreamingResponse(
-        iter([buf.getvalue()]),
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{zip_name}"'},
-        background=BackgroundTask(manager.remove_job_dir, job_id),
-    )
+async def download_file(job_id: str) -> FileResponse:
+    return _build_file_response(job_id)

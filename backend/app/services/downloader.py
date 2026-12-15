@@ -1,4 +1,5 @@
 import os
+import re
 from collections.abc import Callable
 from typing import Mapping, Any, cast
 
@@ -16,6 +17,11 @@ MAX_RETRIES = 3
 _ytmusic = YTMusic()
 
 
+def _sanitize_filename_part(value: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", value)
+    return re.sub(r"\s+", " ", cleaned).strip(" .")
+
+
 def _resolve_youtube_id(track: TrackModel) -> str:
     query = f"{track.name} {track.artists[0]}" if track.artists else track.name
     results = _ytmusic.search(query, filter="songs", limit=1)
@@ -29,7 +35,12 @@ def download_track(
 ) -> None:
     youtube_id = _resolve_youtube_id(track)
     url = f"https://www.youtube.com/watch?v={youtube_id}"
-    filepath = os.path.join(output_dir, f"{track.name} - {track.artists[0]}")
+    safe_name = _sanitize_filename_part(track.name) or "track"
+    safe_artist = (
+        _sanitize_filename_part(track.artists[0]) if track.artists else ""
+    )
+    stem = f"{safe_name} - {safe_artist}" if safe_artist else safe_name
+    filepath = os.path.join(output_dir, stem)
 
     def progress_hook(d: Mapping[str, Any]) -> None:
         if d.get("status") == "downloading":

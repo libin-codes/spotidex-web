@@ -1,17 +1,12 @@
-import { PacmanLoader } from "react-spinners";
+import { Loader2 } from "lucide-react";
 
 export default function LoadingScreen() {
- 
-
   return (
-    <div className="spinner-container w-full h-full flex items-center justify-center ">
-      <PacmanLoader
-        color="#27272a"
+    <div className="flex h-full w-full items-center justify-center">
+      <Loader2
         data-slot="spinner"
-        loading={true}
-        speedMultiplier={2}
-        size={30}
-        aria-label="Loading Spinner"
+        aria-label="Loading"
+        className="size-7 animate-spin text-primary"
       />
     </div>
   );

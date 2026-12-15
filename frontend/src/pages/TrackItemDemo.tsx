@@ -1,6 +1,6 @@
-import { Card } from "@/components/ui/card";
 import TrackContainerHeader from "@/components/TrackContainer/TrackContainerHeader";
 import TrackItemList from "@/components/TrackContainer/TrackItemList";
+import TrackContainerFooter from "@/components/TrackContainer/TrackContainerFooter";
 import { useState } from "react";
 import type { TrackModel, TrackDownloadProgress, DownloadJob } from "@/api/types";
 
@@ -76,32 +76,34 @@ const MOCK_JOB: DownloadJob = {
 };
 
 export default function TrackItemDemo() {
-  const [selectedIds] = useState(() => new Set(["idle-2"]));
+  const [selectedIds] = useState(
+    () => new Set(["demo-pending", "demo-dl", "demo-completed", "demo-failed"])
+  );
 
   return (
-    <div className="flex h-full flex-col p-4 gap-4 max-w-lg mx-auto">
-      <Card className="w-full p-0 gap-0" size="sm">
-        <TrackContainerHeader
-          title="TrackItem States Demo"
-          subtitle="All 6 visual states"
-          cover_url="https://picsum.photos/seed/demo/64"
-          totalTracks={MOCK_TRACKS.length}
-          isAllSelected={false}
-          onToggleChange={() => {}}
-          selectedCount={0}
-          job={MOCK_JOB}
-        />
-        <TrackItemList
-          tracks={MOCK_TRACKS}
-          onToggle={() => {}}
-          selectedIds={selectedIds}
-          jobTracks={MOCK_JOB_TRACKS}
-        />
-      </Card>
-
-      <p className="text-sm text-muted-foreground text-center">
-        Order: downloading (62%) → pending → completed → failed → idle (unselected) → idle (selected)
-      </p>
+    <div className="mx-auto flex h-dvh max-w-[600px] flex-col gap-3 p-4">
+      <TrackContainerHeader
+        title="TrackItem States Demo"
+        subtitle="All download states"
+        cover_url="https://picsum.photos/seed/demo/64"
+        totalTracks={MOCK_TRACKS.length}
+        durationSeconds={1380}
+      />
+      <TrackItemList
+        tracks={MOCK_TRACKS}
+        onToggle={() => {}}
+        selectedIds={selectedIds}
+        selectedCount={selectedIds.size}
+        totalTracks={MOCK_TRACKS.length}
+        isAllSelected={false}
+        onToggleAll={() => {}}
+        job={MOCK_JOB}
+      />
+      <TrackContainerFooter
+        job={MOCK_JOB}
+        selectedCount={selectedIds.size}
+        coverUrl="https://picsum.photos/seed/demo/64"
+      />
     </div>
   );
 }
