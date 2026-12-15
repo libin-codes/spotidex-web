@@ -5,6 +5,7 @@ from starlette.requests import HTTPConnection
 
 from app.config import Settings
 from app.errors import ServiceUnavailableError
+from app.services.cache import CacheStore
 from app.services.download_manager import DownloadManager
 from app.services.health import ReadinessProbes
 from app.services.spotify import SpotifyService
@@ -34,6 +35,10 @@ def get_spotify_service(conn: HTTPConnection) -> SpotifyService:
     return service
 
 
+def get_cache_store(conn: HTTPConnection) -> CacheStore | None:
+    return getattr(conn.app.state, "cache_store", None)
+
+
 def get_download_manager(conn: HTTPConnection) -> DownloadManager:
     manager: DownloadManager | None = getattr(conn.app.state, "download_manager", None)
     if manager is None:
@@ -44,4 +49,5 @@ def get_download_manager(conn: HTTPConnection) -> DownloadManager:
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 ReadinessProbesDep = Annotated[ReadinessProbes, Depends(get_readiness_probes)]
 SpotifyServiceDep = Annotated[SpotifyService, Depends(get_spotify_service)]
+CacheStoreDep = Annotated[CacheStore | None, Depends(get_cache_store)]
 DownloadManagerDep = Annotated[DownloadManager, Depends(get_download_manager)]
