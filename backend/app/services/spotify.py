@@ -1,6 +1,13 @@
-import asyncio
 from spotipy import Spotify, SpotifyClientCredentials
-from app.models import TrackModel, PlaylistModel, AlbumModel, PlaylistSearchResult, AlbumSearchResult, SearchResults
+
+from app.models import (
+    AlbumModel,
+    AlbumSearchResult,
+    PlaylistModel,
+    PlaylistSearchResult,
+    SearchResults,
+    TrackModel,
+)
 
 
 class SpotifyService:
@@ -69,10 +76,13 @@ class SpotifyService:
         if not cleaned_query:
             return []
 
-        results = self.spotify.search(
-            q=cleaned_query,
-            type="track",
-            limit=limit,
+        results = (
+            self.spotify.search(
+                q=cleaned_query,
+                type="track",
+                limit=limit,
+            )
+            or {}
         )
 
         tracks = (results.get("tracks") or {}).get("items") or []
@@ -100,7 +110,9 @@ class SpotifyService:
             for artist in (album.get("artists") or [])
             if artist and isinstance(artist, dict)
         ]
-        total_tracks = int(album.get("total_tracks") or (album.get("tracks") or {}).get("total") or 0)
+        total_tracks = int(
+            album.get("total_tracks") or (album.get("tracks") or {}).get("total") or 0
+        )
         return AlbumSearchResult(
             spotify_id=album.get("id", ""),
             name=album.get("name", ""),
@@ -114,11 +126,14 @@ class SpotifyService:
         if not cleaned_query:
             return SearchResults(tracks=[], playlists=[], albums=[])
 
-        results = self.spotify.search(
-            q=cleaned_query,
-            type="track,playlist,album",
-            limit=limit,
-        ) or {}
+        results = (
+            self.spotify.search(
+                q=cleaned_query,
+                type="track,playlist,album",
+                limit=limit,
+            )
+            or {}
+        )
 
         tracks = [
             self._build_track(t)
@@ -142,12 +157,12 @@ class SpotifyService:
         playlist = self.spotify.playlist(playlist_id)
         if not playlist:
             raise ValueError(f"Playlist not found: {playlist_id}")
-        items = (playlist.get("items") or {}).get("items") or (playlist.get("tracks") or {}).get("items") or []
-        tracks = [
-            self._build_track(item["track"])
-            for item in items
-            if item and item.get("track")
-        ]
+        items = (
+            (playlist.get("items") or {}).get("items")
+            or (playlist.get("tracks") or {}).get("items")
+            or []
+        )
+        tracks = [self._build_track(item["track"]) for item in items if item and item.get("track")]
         images = playlist.get("images") or []
         cover_url = images[0].get("url", "") if images and isinstance(images[0], dict) else ""
         owner = playlist.get("owner") or {}
@@ -168,9 +183,15 @@ class SpotifyService:
         if not album:
             raise ValueError(f"Album not found: {album_id}")
 
-        items = (album.get("items") or {}).get("items") or (album.get("tracks") or {}).get("items") or []
+        items = (
+            (album.get("items") or {}).get("items")
+            or (album.get("tracks") or {}).get("items")
+            or []
+        )
         tracks = [
-            self._build_track(item["track"]) if item.get("track") else self._build_album_track(item, album)
+            self._build_track(item["track"])
+            if item.get("track")
+            else self._build_album_track(item, album)
             for item in items
             if item
         ]

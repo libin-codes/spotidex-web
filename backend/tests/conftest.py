@@ -1,13 +1,9 @@
 import os
 import tempfile
 from collections.abc import Generator
-from pathlib import Path
 
 import pytest
 from dotenv import load_dotenv
-
-# Ensure environment variables (.env) are loaded before any tests run
-load_dotenv()
 
 from app.models import TrackModel
 from app.services.spotify import SpotifyService
@@ -20,6 +16,7 @@ TEST_PLAYLIST_ID = "7DgPQwzEoUVfQYBiMLER9Z"
 
 @pytest.fixture(scope="session")
 def live_spotify_service() -> SpotifyService:
+    load_dotenv()
     client_id = os.getenv("CLIENT_ID", "")
     client_secret = os.getenv("CLIENT_SECRET", "")
     if not client_id or not client_secret:
@@ -33,7 +30,7 @@ async def test_track_model(live_spotify_service: SpotifyService) -> TrackModel:
 
 
 @pytest.fixture
-def temp_download_dir() -> Generator[str, None, None]:
+def temp_download_dir() -> Generator[str]:
     """Provides a fresh temporary directory that is automatically cleaned up."""
     with tempfile.TemporaryDirectory(prefix="spotidex_test_") as tmpdir:
         yield tmpdir

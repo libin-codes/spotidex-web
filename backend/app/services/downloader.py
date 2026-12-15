@@ -1,11 +1,11 @@
 import os
 import re
-from collections.abc import Callable
-from typing import Mapping, Any, cast
+from collections.abc import Callable, Mapping
+from typing import Any, cast
 
 import requests
 import yt_dlp
-from mutagen.id3 import ID3, APIC, TIT2, TPE1, TALB, TDRC
+from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1
 from mutagen.mp3 import MP3
 from ytmusicapi import YTMusic
 
@@ -13,8 +13,6 @@ from app.models import TrackModel
 
 MAX_CONCURRENT = 5
 MAX_RETRIES = 3
-
-_ytmusic = YTMusic()
 
 
 def _sanitize_filename_part(value: str) -> str:
@@ -24,7 +22,8 @@ def _sanitize_filename_part(value: str) -> str:
 
 def _resolve_youtube_id(track: TrackModel) -> str:
     query = f"{track.name} {track.artists[0]}" if track.artists else track.name
-    results = _ytmusic.search(query, filter="songs", limit=1)
+    ytmusic = YTMusic()
+    results = ytmusic.search(query, filter="songs", limit=1)
     if not results or "videoId" not in results[0]:
         raise ValueError(f"No YouTube match found for '{track.name}'")
     return results[0]["videoId"]
@@ -36,9 +35,7 @@ def download_track(
     youtube_id = _resolve_youtube_id(track)
     url = f"https://www.youtube.com/watch?v={youtube_id}"
     safe_name = _sanitize_filename_part(track.name) or "track"
-    safe_artist = (
-        _sanitize_filename_part(track.artists[0]) if track.artists else ""
-    )
+    safe_artist = _sanitize_filename_part(track.artists[0]) if track.artists else ""
     stem = f"{safe_name} - {safe_artist}" if safe_artist else safe_name
     filepath = os.path.join(output_dir, stem)
 

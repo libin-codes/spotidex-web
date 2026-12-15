@@ -1,13 +1,14 @@
 [project]
 name = "spotidex-api"
 version = "0.1.0"
-description = "Add your description here"
+description = "Spotidex FastAPI backend"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "fastapi[standard]>=0.103.2",
     "mutagen>=1.48.1",
     "pydantic>=2.13.4",
+    "pydantic-settings>=2.15.0",
     "python-dotenv>=1.2.2",
     "requests>=2.34.2",
     "spotipy>=2.26.0",
@@ -22,11 +23,28 @@ dev = [
     "pyright>=1.1.411",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
+    "ruff>=0.17.7",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "-m 'not live'"
+markers = [
+    "live: opt-in integration tests that make live external network calls (Spotify, YouTube)",
+]
 
+[tool.ruff]
+target-version = "py314"
+line-length = 100
 
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pyright]
+pythonVersion = "3.14"
+venvPath = "."
+venv = ".venv"
+include = ["app", "tests"]
+typeCheckingMode = "standard"

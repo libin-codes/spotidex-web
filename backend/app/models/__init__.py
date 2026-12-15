@@ -1,11 +1,18 @@
-from app.models.spotify import TrackModel, PlaylistModel, AlbumModel, PlaylistSearchResult, AlbumSearchResult, SearchResults
 from app.models.download import (
-    TrackDownloadStatus,
-    TrackDownloadProgress,
-    DownloadJobType,
-    DownloadStatus,
     DownloadJob,
+    DownloadJobType,
     DownloadResponse,
+    DownloadStatus,
+    TrackDownloadProgress,
+    TrackDownloadStatus,
+)
+from app.models.spotify import (
+    AlbumModel,
+    AlbumSearchResult,
+    PlaylistModel,
+    PlaylistSearchResult,
+    SearchResults,
+    TrackModel,
 )
 
 __all__ = [

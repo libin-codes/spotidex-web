@@ -1,7 +1,10 @@
 import pytest
+
 from app.models import AlbumModel, PlaylistModel, SearchResults, TrackModel
 from app.services.spotify import SpotifyService
 from tests.conftest import TEST_ALBUM_ID, TEST_PLAYLIST_ID, TEST_TRACK_ID
+
+pytestmark = pytest.mark.live
 
 
 @pytest.mark.asyncio

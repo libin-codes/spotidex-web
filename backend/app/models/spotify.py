@@ -1,12 +1,11 @@
 from pydantic import BaseModel
-from typing import List
 
 
 class TrackModel(BaseModel):
     spotify_id: str
     name: str
     cover_url: str
-    artists: List[str]
+    artists: list[str]
     album_name: str
     year: str
     duration_seconds: int
@@ -18,7 +17,7 @@ class PlaylistModel(BaseModel):
     cover_url: str
     creator: str
     length: int
-    tracks: List[TrackModel]
+    tracks: list[TrackModel]
     duration_seconds: int
 
 
@@ -26,9 +25,9 @@ class AlbumModel(BaseModel):
     spotify_id: str
     name: str
     cover_url: str
-    artists: List[str]
+    artists: list[str]
     length: int
-    tracks: List[TrackModel]
+    tracks: list[TrackModel]
     duration_seconds: int
 
 
@@ -44,11 +43,11 @@ class AlbumSearchResult(BaseModel):
     spotify_id: str
     name: str
     cover_url: str
-    artists: List[str]
+    artists: list[str]
     total_tracks: int = 0
 
 
 class SearchResults(BaseModel):
-    tracks: List[TrackModel]
-    playlists: List[PlaylistSearchResult]
-    albums: List[AlbumSearchResult]
+    tracks: list[TrackModel]
+    playlists: list[PlaylistSearchResult]
+    albums: list[AlbumSearchResult]

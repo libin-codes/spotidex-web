@@ -1,0 +1,296 @@
+import asyncio
+import io
+import json
+import logging
+import threading
+from collections.abc import Callable
+from pathlib import Path
+
+import httpx
+import pytest
+
+from app.config import Settings
+from app.logging import ContextFilter, JsonFormatter
+from app.main import create_app
+from app.models import DownloadStatus, TrackModel
+from app.services.downloader import _sanitize_filename_part
+
+
+def _test_settings(tmp_path: Path, **overrides: object) -> Settings:
+    base: dict[str, object] = {
+        "client_id": "",
+        "client_secret": "",
+        "temp_dir": tmp_path / "tmp",
+        "cache_db_path": tmp_path / "cache" / "cache.sqlite3",
+        "cors_origins": ["https://spotidex.example.com"],
+    }
+    base.update(overrides)
+    return Settings(_env_file=None, **base)  # type: ignore[arg-type]
+
+
+def _sample_track() -> TrackModel:
+    return TrackModel(
+        spotify_id="track-1",
+        name="Foundation Song",
+        cover_url="",
+        artists=["Test Artist"],
+        album_name="Test Album",
+        year="2026",
+        duration_seconds=120,
+    )
+
+
+def _instant_fake_download(
+    track: TrackModel,
+    output_dir: str,
+    on_progress: Callable[[float], None],
+) -> None:
+    on_progress(97.0)
+    safe_name = _sanitize_filename_part(track.name) or "track"
+    safe_artist = _sanitize_filename_part(track.artists[0]) if track.artists else ""
+    stem = f"{safe_name} - {safe_artist}" if safe_artist else safe_name
+    (Path(output_dir) / f"{stem}.mp3").write_bytes(b"ID3" + b"\x00" * 1024)
+
+
+async def test_create_app_performs_zero_io_and_defers_init_to_lifespan(tmp_path: Path) -> None:
+    temp_dir = tmp_path / "tmp"
+    temp_dir.mkdir()
+    orphan_dir = temp_dir / "spotidex_orphan_1"
+    orphan_dir.mkdir()
+    unrelated_dir = temp_dir / "keep_me"
+    unrelated_dir.mkdir()
+    cache_dir = tmp_path / "nested" / "cache"
+
+    settings = _test_settings(
+        tmp_path,
+        temp_dir=temp_dir,
+        cache_db_path=cache_dir / "cache.sqlite3",
+    )
+
+    # Constructing the app must not perform IO or instantiate services
+    app = create_app(settings=settings)
+    assert orphan_dir.exists()
+    assert not cache_dir.exists()
+    assert getattr(app.state, "download_manager", None) is None
+    assert getattr(app.state, "spotify_service", None) is None
+
+    # Lifespan startup sweeps orphans, creates cache parent dir, and initializes services
+    async with app.router.lifespan_context(app):
+        assert not orphan_dir.exists()
+        assert unrelated_dir.exists()
+        assert cache_dir.is_dir()
+        assert app.state.download_manager is not None
+        assert app.state.spotify_service is None
+
+    # Lifespan shutdown clears service references
+    assert app.state.download_manager is None
+
+
+async def test_lifespan_shutdown_cleans_active_job_dirs_and_tasks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    def _blocking_download(
+        _track: TrackModel,
+        _output_dir: str,
+        _on_progress: Callable[[float], None],
+    ) -> None:
+        started.set()
+        release.wait(timeout=5.0)
+
+    monkeypatch.setattr("app.services.download_manager.download_track", _blocking_download)
+    app = create_app(settings=_test_settings(tmp_path))
+
+    job_dir_path: Path | None = None
+    try:
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                res = await client.post("/download/track", json=_sample_track().model_dump())
+                assert res.status_code == 200
+                job_id = res.json()["job_id"]
+
+                # Wait until download task has started running
+                for _ in range(50):
+                    if started.is_set():
+                        break
+                    await asyncio.sleep(0.02)
+                assert started.is_set()
+
+                raw_dir = app.state.download_manager.get_job_dir(job_id)
+                assert raw_dir is not None
+                job_dir_path = Path(raw_dir)
+                assert job_dir_path.is_dir()
+
+                # Requesting file while in-progress returns structured 409 conflict
+                conflict_res = await client.get(f"/download/{job_id}/file")
+                assert conflict_res.status_code == 409
+                assert conflict_res.json() == {
+                    "detail": "Download Job not completed",
+                    "code": "conflict",
+                }
+            release.set()
+    finally:
+        release.set()
+
+    # Lifespan exit must clean up the active temp directory
+    assert job_dir_path is not None
+    assert not job_dir_path.exists()
+
+
+async def test_multiple_app_instances_have_isolated_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
+
+    app_a = create_app(settings=_test_settings(tmp_path / "a"))
+    app_b = create_app(settings=_test_settings(tmp_path / "b"))
+
+    async with app_a.router.lifespan_context(app_a), app_b.router.lifespan_context(app_b):
+        client_a = httpx.AsyncClient(transport=httpx.ASGITransport(app=app_a), base_url="http://a")
+        client_b = httpx.AsyncClient(transport=httpx.ASGITransport(app=app_b), base_url="http://b")
+        async with client_a, client_b:
+            res = await client_a.post("/download/track", json=_sample_track().model_dump())
+            assert res.status_code == 200
+            job_id = res.json()["job_id"]
+
+            # App B must not share DownloadManager state with App A
+            not_found = await client_b.get(f"/download/{job_id}/file")
+            assert not_found.status_code == 404
+            assert not_found.json() == {
+                "detail": "Download Job not found",
+                "code": "not_found",
+            }
+
+
+async def test_spotify_routes_return_503_when_credentials_not_configured(tmp_path: Path) -> None:
+    app = create_app(settings=_test_settings(tmp_path, client_id="", client_secret=""))
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.get("/track/5ER4CebTR7M7JEV9XE5quI")
+
+    assert res.status_code == 503
+    assert res.json() == {
+        "detail": "Spotify credentials are not configured",
+        "code": "spotify_not_configured",
+    }
+
+
+async def test_cors_enforces_configured_allowlist(tmp_path: Path) -> None:
+    app = create_app(
+        settings=_test_settings(
+            tmp_path,
+            cors_origins=["https://allowed.example.com"],
+        )
+    )
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            allowed = await client.get(
+                "/health",
+                headers={"Origin": "https://allowed.example.com"},
+            )
+            blocked = await client.get(
+                "/health",
+                headers={"Origin": "https://evil.example.com"},
+            )
+
+    assert allowed.status_code == 200
+    assert allowed.headers.get("access-control-allow-origin") == "https://allowed.example.com"
+    assert "X-Request-ID" in allowed.headers.get("access-control-expose-headers", "")
+    assert "access-control-allow-origin" not in blocked.headers
+
+
+async def test_download_job_logs_correlate_request_id_and_job_id_and_expired_artifact_410(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    handler.addFilter(ContextFilter())
+    dm_logger = logging.getLogger("app.services.download_manager")
+    dm_logger.addHandler(handler)
+    prev_level = dm_logger.level
+    dm_logger.setLevel(logging.INFO)
+
+    app = create_app(settings=_test_settings(tmp_path))
+    try:
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                post_res = await client.post(
+                    "/download/track",
+                    json=_sample_track().model_dump(),
+                    headers={"X-Request-ID": "dl-req-900"},
+                )
+                assert post_res.status_code == 200
+                assert post_res.headers["x-request-id"] == "dl-req-900"
+                job_id = post_res.json()["job_id"]
+
+                # Wait for completion
+                manager = app.state.download_manager
+                for _ in range(50):
+                    job = manager.get_job(job_id)
+                    if job and job.status == DownloadStatus.COMPLETED:
+                        break
+                    await asyncio.sleep(0.02)
+
+                # Simulate expired artifact removal and check 410 structured response
+                manager.remove_job_dir(job_id)
+                expired_res = await client.get(f"/download/{job_id}/file")
+                assert expired_res.status_code == 410
+                assert expired_res.json() == {
+                    "detail": "Artifact expired",
+                    "code": "artifact_expired",
+                }
+    finally:
+        dm_logger.removeHandler(handler)
+        dm_logger.setLevel(prev_level)
+
+    records = [json.loads(line) for line in stream.getvalue().strip().splitlines()]
+    assert any(r.get("request_id") == "dl-req-900" and r.get("job_id") == job_id for r in records)
+    assert any(
+        r.get("job_id") == job_id and "completed" in r.get("message", "").lower() for r in records
+    )
+
+
+async def test_lifespan_shutdown_removes_completed_artifacts_and_cancels_timers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
+
+    app = create_app(settings=_test_settings(tmp_path, artifact_ttl_seconds=300))
+    job_dir_path: Path | None = None
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            res = await client.post("/download/track", json=_sample_track().model_dump())
+            assert res.status_code == 200
+            job_id = res.json()["job_id"]
+
+            manager = app.state.download_manager
+            for _ in range(50):
+                job = manager.get_job(job_id)
+                if job and job.status == DownloadStatus.COMPLETED:
+                    break
+                await asyncio.sleep(0.02)
+
+            raw_dir = manager.get_job_dir(job_id)
+            assert raw_dir is not None
+            job_dir_path = Path(raw_dir)
+            assert job_dir_path.is_dir()
+
+    assert job_dir_path is not None
+    assert not job_dir_path.exists()

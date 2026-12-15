@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from app.models import (
@@ -37,7 +37,7 @@ class JobStore:
                 )
                 for t in tracks
             ],
-            created_at=datetime.now(timezone.utc).isoformat(),
+            created_at=datetime.now(UTC).isoformat(),
         )
         self._jobs[job_id] = job
         self._queues[job_id] = asyncio.Queue()
@@ -73,9 +73,7 @@ class JobStore:
         job.completed += 1
         self._notify(job_id)
 
-    def mark_track_failed(
-        self, job_id: str, index: int, error: str | None = None
-    ) -> None:
+    def mark_track_failed(self, job_id: str, index: int, error: str | None = None) -> None:
         job = self._jobs[job_id]
         progress = job.tracks[index]
         progress.status = TrackDownloadStatus.FAILED
