@@ -1,16 +1,24 @@
 import asyncio
 import zipfile
-from pathlib import Path
 from collections.abc import Callable
+from pathlib import Path
 
 import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from app.main import app
+from app.config import Settings
+from app.main import create_app
 from app.models import DownloadStatus, PlaylistModel, TrackModel
-from app.services.download_manager import DownloadManager
 from app.services.downloader import _sanitize_filename_part
+
+
+def _offline_settings(tmp_path: Path) -> Settings:
+    return Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        temp_dir=tmp_path / "tmp",
+        cache_db_path=tmp_path / "cache" / "cache.sqlite3",
+    )
 
 
 def _sample_track(
@@ -45,63 +53,63 @@ def _fake_download_track(
 
 @pytest.mark.asyncio
 async def test_single_track_pipeline_and_repeatable_file_serve(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "app.services.download_manager.download_track", _fake_download_track
-    )
+    monkeypatch.setattr("app.services.download_manager.download_track", _fake_download_track)
 
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        track = _sample_track()
-        post_res = await client.post("/download/track", json=track.model_dump())
-        assert post_res.status_code == 200
-        job_id = post_res.json()["job_id"]
+    app = create_app(settings=_offline_settings(tmp_path))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            track = _sample_track()
+            post_res = await client.post("/download/track", json=track.model_dump())
+            assert post_res.status_code == 200
+            job_id = post_res.json()["job_id"]
 
-        manager = DownloadManager()
-        for _ in range(50):
+            manager = app.state.download_manager
+            for _ in range(50):
+                job = manager.get_job(job_id)
+                if job and job.status == DownloadStatus.COMPLETED:
+                    break
+                await asyncio.sleep(0.05)
+
             job = manager.get_job(job_id)
-            if job and job.status == DownloadStatus.COMPLETED:
-                break
-            await asyncio.sleep(0.05)
+            assert job is not None
+            assert job.status == DownloadStatus.COMPLETED
+            assert job.overall_progress == 100.0
+            assert job.completed == 1
+            assert job.filename == "Café Night - Artist One.mp3"
+            assert job.file_size == 4099
+            assert job.expires_at is not None
 
-        job = manager.get_job(job_id)
-        assert job is not None
-        assert job.status == DownloadStatus.COMPLETED
-        assert job.overall_progress == 100.0
-        assert job.completed == 1
-        assert job.filename == "Café Night - Artist One.mp3"
-        assert job.file_size == 4099
-        assert job.expires_at is not None
+            # HEAD check succeeds without removing file
+            head_res = await client.head(f"/download/{job_id}/file")
+            assert head_res.status_code == 200
+            assert head_res.headers["content-type"] == "audio/mpeg"
+            assert head_res.headers["x-content-type-options"] == "nosniff"
+            assert "attachment;" in head_res.headers["content-disposition"]
+            assert "filename*=UTF-8''" in head_res.headers["content-disposition"]
 
-        # HEAD check succeeds without removing file
-        head_res = await client.head(f"/download/{job_id}/file")
-        assert head_res.status_code == 200
-        assert head_res.headers["content-type"] == "audio/mpeg"
-        assert head_res.headers["x-content-type-options"] == "nosniff"
-        assert "attachment;" in head_res.headers["content-disposition"]
-        assert "filename*=UTF-8''" in head_res.headers["content-disposition"]
+            # First GET serves full MP3
+            first_get = await client.get(f"/download/{job_id}/file")
+            assert first_get.status_code == 200
+            assert len(first_get.content) == 4099
 
-        # First GET serves full MP3
-        first_get = await client.get(f"/download/{job_id}/file")
-        assert first_get.status_code == 200
-        assert len(first_get.content) == 4099
+            # Second GET (e.g., user tapping Save MP3 again on mobile) still succeeds
+            second_get = await client.get(f"/download/{job_id}/file")
+            assert second_get.status_code == 200
+            assert second_get.content == first_get.content
 
-        # Second GET (e.g., user tapping Save MP3 again on mobile) still succeeds
-        second_get = await client.get(f"/download/{job_id}/file")
-        assert second_get.status_code == 200
-        assert second_get.content == first_get.content
-
-        manager.remove_job_dir(job_id)
+            manager.remove_job_dir(job_id)
 
 
 @pytest.mark.asyncio
 async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "app.services.download_manager.download_track", _fake_download_track
-    )
+    monkeypatch.setattr("app.services.download_manager.download_track", _fake_download_track)
 
     playlist = PlaylistModel(
         spotify_id="pl-1",
@@ -116,63 +124,65 @@ async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
         duration_seconds=360,
     )
 
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        post_res = await client.post("/download/playlist", json=playlist.model_dump())
-        assert post_res.status_code == 200
-        job_id = post_res.json()["job_id"]
+    app = create_app(settings=_offline_settings(tmp_path))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            post_res = await client.post("/download/playlist", json=playlist.model_dump())
+            assert post_res.status_code == 200
+            job_id = post_res.json()["job_id"]
 
-        manager = DownloadManager()
-        queue = manager.get_queue(job_id)
-        assert queue is not None
+            manager = app.state.download_manager
+            queue = manager.get_queue(job_id)
+            assert queue is not None
 
-        seen_statuses: list[str] = []
-        while True:
-            msg = await asyncio.wait_for(queue.get(), timeout=5.0)
-            if msg is None:
-                break
-            status_val = str(msg["status"])
-            seen_statuses.append(status_val)
-            if status_val == DownloadStatus.DOWNLOADING.value:
-                assert float(msg["overall_progress"]) <= 95.0  # type: ignore[arg-type]
-            if status_val == DownloadStatus.PACKAGING.value:
-                assert float(msg["overall_progress"]) == 97.0  # type: ignore[arg-type]
+            seen_statuses: list[str] = []
+            while True:
+                msg = await asyncio.wait_for(queue.get(), timeout=5.0)
+                if msg is None:
+                    break
+                status_val = str(msg["status"])
+                seen_statuses.append(status_val)
+                if status_val == DownloadStatus.DOWNLOADING.value:
+                    assert float(msg["overall_progress"]) <= 95.0  # type: ignore[arg-type]
+                if status_val == DownloadStatus.PACKAGING.value:
+                    assert float(msg["overall_progress"]) == 97.0  # type: ignore[arg-type]
 
-        assert DownloadStatus.PACKAGING.value in seen_statuses
-        assert seen_statuses[-1] == DownloadStatus.COMPLETED.value
+            assert DownloadStatus.PACKAGING.value in seen_statuses
+            assert seen_statuses[-1] == DownloadStatus.COMPLETED.value
 
-        job = manager.get_job(job_id)
-        assert job is not None
-        assert job.filename == "Summer Vibes.zip"
-        assert job.file_size is not None and job.file_size > 8000
-        assert job.expires_at is not None
+            job = manager.get_job(job_id)
+            assert job is not None
+            assert job.filename == "Summer Vibes.zip"
+            assert job.file_size is not None and job.file_size > 8000
+            assert job.expires_at is not None
 
-        # Serving pre-built ZIP from disk works repeatedly and contains both MP3s
-        res1 = await client.get(f"/download/{job_id}/file")
-        assert res1.status_code == 200
-        assert res1.headers["content-type"] == "application/zip"
-        assert res1.headers["x-content-type-options"] == "nosniff"
-        assert int(res1.headers["content-length"]) == job.file_size
+            # Serving pre-built ZIP from disk works repeatedly and contains both MP3s
+            res1 = await client.get(f"/download/{job_id}/file")
+            assert res1.status_code == 200
+            assert res1.headers["content-type"] == "application/zip"
+            assert res1.headers["x-content-type-options"] == "nosniff"
+            assert int(res1.headers["content-length"]) == job.file_size
 
-        res2 = await client.get(f"/download/{job_id}/file")
-        assert res2.status_code == 200
-        assert res2.content == res1.content
+            res2 = await client.get(f"/download/{job_id}/file")
+            assert res2.status_code == 200
+            assert res2.content == res1.content
 
-        tmp_zip = Path(manager.get_job_dir(job_id) or "") / "_archive.zip"
-        with zipfile.ZipFile(tmp_zip, "r") as zf:
-            names = sorted(zf.namelist())
-        assert names == ["Song One - Artist A.mp3", "Song Two - Artist B.mp3"]
+            tmp_zip = Path(manager.get_job_dir(job_id) or "") / "_archive.zip"
+            with zipfile.ZipFile(tmp_zip, "r") as zf:
+                names = sorted(zf.namelist())
+            assert names == ["Song One - Artist A.mp3", "Song Two - Artist B.mp3"]
 
-        manager.remove_job_dir(job_id)
+            manager.remove_job_dir(job_id)
 
 
 def test_websocket_reconnect_after_completion_returns_snapshot(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "app.services.download_manager.download_track", _fake_download_track
-    )
+    monkeypatch.setattr("app.services.download_manager.download_track", _fake_download_track)
 
+    app = create_app(settings=_offline_settings(tmp_path))
     with TestClient(app) as client:
         track = _sample_track("t-ws", "Reconnect Track", "Artist WS")
         post_res = client.post("/download/track", json=track.model_dump())
@@ -196,4 +206,4 @@ def test_websocket_reconnect_after_completion_returns_snapshot(
             assert snapshot["status"] == "completed"
             assert snapshot["filename"] == "Reconnect Track - Artist WS.mp3"
 
-        DownloadManager().remove_job_dir(job_id)
+        app.state.download_manager.remove_job_dir(job_id)

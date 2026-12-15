@@ -8,6 +8,8 @@ from mutagen.mp3 import MP3
 from app.models import TrackModel
 from app.services.downloader import _resolve_youtube_id, download_track
 
+pytestmark = pytest.mark.live
+
 
 def test_live_resolve_youtube_id(test_track_model: TrackModel) -> None:
     video_id = _resolve_youtube_id(test_track_model)
@@ -30,7 +32,9 @@ def test_live_download_track_and_metadata(
 
     # 1. Progress Hook Assertions
     assert len(progress_records) > 0, "No progress updates were dispatched"
-    assert progress_records[-1] == 97.0, f"Expected final progress 97.0, got: {progress_records[-1]}"
+    assert progress_records[-1] == 97.0, (
+        f"Expected final progress 97.0, got: {progress_records[-1]}"
+    )
     assert any(0.0 < p <= 97.0 for p in progress_records), "Expected intermediate progress updates"
 
     # 2. File Creation Assertions
@@ -39,7 +43,9 @@ def test_live_download_track_and_metadata(
     mp3_file = mp3_files[0]
 
     assert mp3_file.name == "Effullmee - Secret Dakota Ring.mp3"
-    assert mp3_file.stat().st_size > 100_000, f"MP3 file unexpectedly small: {mp3_file.stat().st_size} bytes"
+    assert mp3_file.stat().st_size > 100_000, (
+        f"MP3 file unexpectedly small: {mp3_file.stat().st_size} bytes"
+    )
 
     # 3. Mutagen ID3 Tag Verification
     audio = MP3(str(mp3_file), ID3=ID3)
@@ -47,8 +53,12 @@ def test_live_download_track_and_metadata(
 
     tags = audio.tags
     assert str(tags.get("TIT2")) == "Effullmee", f"Incorrect TIT2 title tag: {tags.get('TIT2')}"
-    assert "Secret Dakota Ring" in str(tags.get("TPE1")), f"Incorrect TPE1 artist tag: {tags.get('TPE1')}"
-    assert str(tags.get("TALB")) == "Do Not Leave Baggage All the Way", f"Incorrect TALB album tag: {tags.get('TALB')}"
+    assert "Secret Dakota Ring" in str(tags.get("TPE1")), (
+        f"Incorrect TPE1 artist tag: {tags.get('TPE1')}"
+    )
+    assert str(tags.get("TALB")) == "Do Not Leave Baggage All the Way", (
+        f"Incorrect TALB album tag: {tags.get('TALB')}"
+    )
     assert str(tags.get("TDRC")) == "2004", f"Incorrect TDRC year tag: {tags.get('TDRC')}"
 
     # Verify APIC album art frame
