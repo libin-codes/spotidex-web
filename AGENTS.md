@@ -56,3 +56,18 @@ Package manager is `uv`. Use `uv sync`, `uv add`, `uv run` — not pip.
 
 Not yet scaffolded. Planned stack: React + TypeScript + Tailwind CSS + shadcn/ui.
 Vite dev server on port 5173, proxying API requests to `:8000`.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as GitHub issues in `libin-codes/spotidex-web` (using the `gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Uses the default five canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
