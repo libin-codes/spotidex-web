@@ -13,7 +13,9 @@ from app.logging import configure_logging
 from app.middleware import DynamicCORSMiddleware, RequestContextMiddleware
 from app.services.cleanup import CleanupManager
 from app.services.download_manager import DownloadManager
+from app.services.event_broker import EventBroker, InMemoryEventBroker
 from app.services.health import ReadinessProbes
+from app.services.job_store import InMemoryJobRepository, JobRepository
 from app.services.spotify import SpotifyService
 
 logger = logging.getLogger(__name__)
@@ -24,6 +26,8 @@ def create_app(
     *,
     readiness_probes: ReadinessProbes | None = None,
     spotify_service: SpotifyService | None = None,
+    job_repository: JobRepository | None = None,
+    event_broker: EventBroker | None = None,
     download_manager: DownloadManager | None = None,
 ) -> FastAPI:
     """Construct the Spotidex FastAPI application with zero import-time IO or singletons."""
@@ -61,10 +65,24 @@ def create_app(
                 resolved_settings.resolved_temp_dir,
             )
 
+        resolved_job_repo = (
+            job_repository
+            if job_repository is not None
+            else InMemoryJobRepository(
+                max_jobs=max(resolved_settings.max_active_jobs * 10, 100),
+                max_tombstones=max(resolved_settings.max_active_jobs * 20, 200),
+            )
+        )
+        resolved_event_broker = event_broker if event_broker is not None else InMemoryEventBroker()
         resolved_download_manager = (
             download_manager
             if download_manager is not None
-            else DownloadManager(cleanup=cleanup_manager)
+            else DownloadManager(
+                job_repository=resolved_job_repo,
+                event_broker=resolved_event_broker,
+                cleanup=cleanup_manager,
+                tombstone_ttl_seconds=resolved_settings.job_tombstone_ttl_seconds,
+            )
         )
 
         resolved_spotify: SpotifyService | None
@@ -81,7 +99,9 @@ def create_app(
                 "Spotify credentials are not configured; /ready will report degraded until set"
             )
 
-        app.state.cleanup_manager = cleanup_manager
+        app.state.cleanup_manager = resolved_download_manager.cleanup_manager
+        app.state.job_repository = resolved_download_manager.job_repository
+        app.state.event_broker = resolved_download_manager.event_broker
         app.state.download_manager = resolved_download_manager
         app.state.spotify_service = resolved_spotify
         logger.info("Spotidex backend started (env=%s)", resolved_settings.app_env)
@@ -93,6 +113,8 @@ def create_app(
             await resolved_download_manager.shutdown()
             app.state.spotify_service = None
             app.state.download_manager = None
+            app.state.event_broker = None
+            app.state.job_repository = None
             app.state.cleanup_manager = None
 
     application = FastAPI(

@@ -2,6 +2,7 @@ import asyncio
 import shutil
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -16,10 +17,12 @@ class CleanupManager:
         self,
         *,
         temp_dir: Path | None = None,
-        artifact_ttl_seconds: int = CLEANUP_DELAY,
+        artifact_ttl_seconds: float = CLEANUP_DELAY,
+        on_expired: Callable[[str], None] | None = None,
     ) -> None:
         self._temp_dir = temp_dir
         self._artifact_ttl_seconds = artifact_ttl_seconds
+        self._on_expired = on_expired
         self._job_dirs = {}
         self._cleanup_timers = {}
 
@@ -44,9 +47,15 @@ class CleanupManager:
         if job_dir:
             shutil.rmtree(job_dir, ignore_errors=True)
 
-    def schedule_cleanup(self, job_id: str) -> str:
+    def schedule_cleanup(
+        self,
+        job_id: str,
+        *,
+        on_expired: Callable[[str], None] | None = None,
+    ) -> str:
         self.cancel_cleanup(job_id)
-        self._cleanup_timers[job_id] = asyncio.create_task(self._run_cleanup(job_id))
+        callback = on_expired if on_expired is not None else self._on_expired
+        self._cleanup_timers[job_id] = asyncio.create_task(self._run_cleanup(job_id, callback))
         return (datetime.now(UTC) + timedelta(seconds=self._artifact_ttl_seconds)).isoformat()
 
     def cancel_cleanup(self, job_id: str) -> None:
@@ -54,13 +63,19 @@ class CleanupManager:
         if timer is not None:
             timer.cancel()
 
-    async def _run_cleanup(self, job_id: str) -> None:
+    async def _run_cleanup(
+        self,
+        job_id: str,
+        on_expired: Callable[[str], None] | None,
+    ) -> None:
         try:
             await asyncio.sleep(self._artifact_ttl_seconds)
             job_dir = self._job_dirs.pop(job_id, None)
             if job_dir:
                 shutil.rmtree(job_dir, ignore_errors=True)
             self._cleanup_timers.pop(job_id, None)
+            if on_expired is not None:
+                on_expired(job_id)
         except asyncio.CancelledError:
             pass
 

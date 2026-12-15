@@ -38,9 +38,11 @@ export function useDownload() {
   const [isExpired, setIsExpired] = useState(false);
   const [expiryDeadlineMs, setExpiryDeadlineMs] = useState<number | null>(null);
   const downloadedJobIdRef = useRef<string | null>(null);
+  const cancelledJobIdRef = useRef<string | null>(null);
 
   const onMutationSuccess = useCallback((data: { job_id: string }) => {
     downloadedJobIdRef.current = null;
+    cancelledJobIdRef.current = null;
     setIsExpired(false);
     setExpiryDeadlineMs(null);
     setJobId(data.job_id);
@@ -107,6 +109,14 @@ export function useDownload() {
                 : `${kindLabel} ready — download started`,
             );
           }
+        } else if (
+          updatedJob.status === "cancelled" &&
+          cancelledJobIdRef.current !== jobId
+        ) {
+          cancelledJobIdRef.current = jobId;
+          setIsExpired(false);
+          setExpiryDeadlineMs(null);
+          toast.info("Download cancelled.");
         }
         setJob(updatedJob);
       },
@@ -151,6 +161,7 @@ export function useDownload() {
 
   const reset = useCallback(() => {
     downloadedJobIdRef.current = null;
+    cancelledJobIdRef.current = null;
     setIsExpired(false);
     setExpiryDeadlineMs(null);
     setJobId(null);
