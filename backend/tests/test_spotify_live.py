@@ -40,6 +40,8 @@ async def test_live_get_track(live_spotify_service: SpotifyService) -> None:
     assert track.year == "2004"
     assert track.duration_seconds == 16
     assert track.cover_url.startswith("http")
+    assert track.track_number is not None and track.track_number > 0
+    assert "Secret Dakota Ring" in track.album_artists
 
 
 @pytest.mark.asyncio
@@ -63,4 +65,5 @@ async def test_live_get_playlist(live_spotify_service: SpotifyService) -> None:
     assert playlist.name != ""
     assert playlist.creator != ""
     assert len(playlist.tracks) > 0
-    assert playlist.duration_seconds > 0
+    assert playlist.length == len(playlist.tracks)
+    assert playlist.duration_seconds == sum(t.duration_seconds for t in playlist.tracks)

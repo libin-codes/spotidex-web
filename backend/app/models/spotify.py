@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class TrackModel(BaseModel):
@@ -9,6 +9,8 @@ class TrackModel(BaseModel):
     album_name: str
     year: str
     duration_seconds: int
+    track_number: int | None = None
+    album_artists: list[str] = Field(default_factory=list)
 
 
 class PlaylistModel(BaseModel):

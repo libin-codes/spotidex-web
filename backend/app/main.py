@@ -1,7 +1,10 @@
 import logging
-from collections.abc import AsyncIterator
+import sqlite3
+import time
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 
 from app.api.download import router as download_router
@@ -11,6 +14,7 @@ from app.config import Settings
 from app.errors import register_exception_handlers
 from app.logging import configure_logging
 from app.middleware import DynamicCORSMiddleware, RequestContextMiddleware
+from app.services.cache import CacheStore, SQLiteCacheStore
 from app.services.cleanup import CleanupManager
 from app.services.download_manager import DownloadManager
 from app.services.health import ReadinessProbes
@@ -24,6 +28,9 @@ def create_app(
     *,
     readiness_probes: ReadinessProbes | None = None,
     spotify_service: SpotifyService | None = None,
+    spotify_transport: httpx.AsyncBaseTransport | None = None,
+    cache_store: CacheStore | None = None,
+    clock: Callable[[], float] | None = None,
     download_manager: DownloadManager | None = None,
 ) -> FastAPI:
     """Construct the Spotidex FastAPI application with zero import-time IO or singletons."""
@@ -38,14 +45,24 @@ def create_app(
 
         configure_logging(resolved_settings)
 
-        # Ensure cache parent directory exists for ephemeral-disk compatibility
-        try:
-            resolved_settings.cache_db_path.parent.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            logger.warning(
-                "Cache directory could not be initialized at %s",
-                resolved_settings.cache_db_path.parent,
-            )
+        resolved_cache_store: CacheStore | None
+        owns_cache_store = False
+        if cache_store is not None:
+            resolved_cache_store = cache_store
+        else:
+            try:
+                resolved_cache_store = SQLiteCacheStore(
+                    db_path=resolved_settings.cache_db_path,
+                    max_rows=resolved_settings.cache_max_rows,
+                    clock=clock if clock is not None else time.time,
+                )
+                owns_cache_store = True
+            except OSError, sqlite3.Error:
+                resolved_cache_store = None
+                logger.warning(
+                    "SQLite cache init failed at %s; continuing without metadata cache",
+                    resolved_settings.cache_db_path,
+                )
 
         cleanup_manager = CleanupManager(
             temp_dir=resolved_settings.resolved_temp_dir,
@@ -68,19 +85,30 @@ def create_app(
         )
 
         resolved_spotify: SpotifyService | None
+        owns_spotify = False
         if spotify_service is not None:
             resolved_spotify = spotify_service
         elif resolved_settings.has_spotify_credentials:
             resolved_spotify = SpotifyService(
                 resolved_settings.client_id,
                 resolved_settings.client_secret.get_secret_value(),
+                cache=resolved_cache_store,
+                transport=spotify_transport,
+                timeout_seconds=resolved_settings.spotify_timeout_seconds,
+                max_collection_browse_tracks=resolved_settings.max_collection_browse_tracks,
+                track_ttl_seconds=resolved_settings.cache_track_ttl_seconds,
+                collection_ttl_seconds=resolved_settings.cache_collection_ttl_seconds,
+                search_ttl_seconds=resolved_settings.cache_search_ttl_seconds,
+                clock=clock,
             )
+            owns_spotify = True
         else:
             resolved_spotify = None
             logger.warning(
                 "Spotify credentials are not configured; /ready will report degraded until set"
             )
 
+        app.state.cache_store = resolved_cache_store
         app.state.cleanup_manager = cleanup_manager
         app.state.download_manager = resolved_download_manager
         app.state.spotify_service = resolved_spotify
@@ -91,7 +119,12 @@ def create_app(
         finally:
             logger.info("Spotidex backend shutting down")
             await resolved_download_manager.shutdown()
+            if owns_spotify and resolved_spotify is not None:
+                await resolved_spotify.close()
+            if owns_cache_store and resolved_cache_store is not None:
+                await resolved_cache_store.close()
             app.state.spotify_service = None
+            app.state.cache_store = None
             app.state.download_manager = None
             app.state.cleanup_manager = None
 
