@@ -32,6 +32,14 @@ def test_settings_provides_conservative_free_tier_defaults(
         "ABANDONMENT_GRACE_SECONDS",
         "AUDIO_BITRATE",
         "TRUSTED_PROXY_HOPS",
+        "RATE_LIMIT_WINDOW_SECONDS",
+        "RATE_LIMIT_SEARCH_PER_WINDOW",
+        "RATE_LIMIT_METADATA_PER_WINDOW",
+        "RATE_LIMIT_DOWNLOAD_PER_WINDOW",
+        "RATE_LIMIT_SEARCH_WINDOW_SECONDS",
+        "RATE_LIMIT_METADATA_WINDOW_SECONDS",
+        "RATE_LIMIT_DOWNLOAD_WINDOW_SECONDS",
+        "RATE_LIMIT_MAX_ENTRIES",
         "CORS_ORIGINS",
         "CACHE_DB_PATH",
         "YTDLP_PROXY",
@@ -59,6 +67,17 @@ def test_settings_provides_conservative_free_tier_defaults(
     assert settings.abandonment_grace_seconds == 120
     assert settings.audio_bitrate == "192"
     assert settings.trusted_proxy_hops == 0
+    assert settings.rate_limit_window_seconds == 60
+    assert settings.rate_limit_search_per_window == 30
+    assert settings.rate_limit_metadata_per_window == 60
+    assert settings.rate_limit_download_per_window == 10
+    assert settings.rate_limit_search_window_seconds is None
+    assert settings.rate_limit_metadata_window_seconds is None
+    assert settings.rate_limit_download_window_seconds is None
+    assert settings.rate_limit_max_entries == 10000
+    assert settings.rate_limit_budget_for("search") == (30, 60.0)
+    assert settings.rate_limit_budget_for("metadata") == (60, 60.0)
+    assert settings.rate_limit_budget_for("download") == (10, 60.0)
     assert settings.app_env == "development"
     assert settings.log_level == "INFO"
     assert settings.log_format == "auto"
@@ -87,6 +106,12 @@ def test_settings_loads_from_environment_variables(
     monkeypatch.setenv("MAX_ACTIVE_JOBS_PER_IP", "3")
     monkeypatch.setenv("AUDIO_BITRATE", "192k")
     monkeypatch.setenv("TRUSTED_PROXY_HOPS", "1")
+    monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "90")
+    monkeypatch.setenv("RATE_LIMIT_SEARCH_PER_WINDOW", "25")
+    monkeypatch.setenv("RATE_LIMIT_METADATA_PER_WINDOW", "80")
+    monkeypatch.setenv("RATE_LIMIT_DOWNLOAD_PER_WINDOW", "6")
+    monkeypatch.setenv("RATE_LIMIT_DOWNLOAD_WINDOW_SECONDS", "180")
+    monkeypatch.setenv("RATE_LIMIT_MAX_ENTRIES", "5000")
     monkeypatch.setenv(
         "CORS_ORIGINS",
         "https://spotidex.vercel.app/, https://music.example.com",
@@ -109,6 +134,10 @@ def test_settings_loads_from_environment_variables(
     assert settings.max_per_job_concurrent_tracks == 4
     assert settings.audio_bitrate == "192"
     assert settings.trusted_proxy_hops == 1
+    assert settings.rate_limit_budget_for("search") == (25, 90.0)
+    assert settings.rate_limit_budget_for("metadata") == (80, 90.0)
+    assert settings.rate_limit_budget_for("download") == (6, 180.0)
+    assert settings.rate_limit_max_entries == 5000
     assert settings.cors_origins == [
         "https://spotidex.vercel.app",
         "https://music.example.com",
@@ -161,8 +190,18 @@ def test_settings_accepts_vbr_audio_bitrate() -> None:
         {"audio_bitrate": "banana"},
         {"ytdlp_proxy": "ftp://invalid.example.com"},
         {"cors_origins": ["not-a-url"]},
+        {"cors_origins": ["https://*.example.com"]},
+        {"cors_origins": ["https://app.example.com/path"]},
+        {"cors_origins": ["https://app.example.com?foo=bar"]},
+        {"cors_origins": ["https://user:pass@app.example.com"]},
         {"app_env": "production", "cors_origins": ["*"]},
         {"app_env": "production", "cors_origins": ["https://app.example.com", "*"]},
+        {"rate_limit_window_seconds": 0},
+        {"rate_limit_search_per_window": 0},
+        {"rate_limit_metadata_per_window": 0},
+        {"rate_limit_download_per_window": 0},
+        {"rate_limit_search_window_seconds": 0},
+        {"rate_limit_max_entries": 50},
     ],
 )
 def test_settings_rejects_invalid_configuration_values(

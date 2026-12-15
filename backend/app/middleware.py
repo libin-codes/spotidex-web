@@ -3,11 +3,14 @@ import re
 import time
 from uuid import uuid4
 
-from starlette.datastructures import MutableHeaders
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from starlette.websockets import WebSocket
 
+from app.errors import build_error_response
 from app.logging import bind_job_id, bind_request_id, reset_job_id, reset_request_id
+from app.security import is_websocket_origin_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -85,20 +88,65 @@ class RequestContextMiddleware:
 
 
 class DynamicCORSMiddleware:
-    """Applies Starlette CORSMiddleware using runtime settings initialized in lifespan."""
+    """Enforces runtime HTTP CORS and WebSocket Origin allowlists from lifespan settings."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
         self._cors_app: ASGIApp | None = None
         self._configured_origins: tuple[str, ...] | None = None
 
+    async def _reject_websocket_origin(
+        self,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+    ) -> None:
+        extensions = scope.get("extensions") or {}
+        if "websocket.http.response" in extensions:
+            request_id = (scope.get("state") or {}).get("request_id")
+            headers = (
+                {"X-Request-ID": request_id} if isinstance(request_id, str) and request_id else None
+            )
+            response = build_error_response(
+                status_code=403,
+                detail="Origin not allowed",
+                code="origin_not_allowed",
+                headers=headers,
+            )
+            websocket = WebSocket(scope, receive, send)
+            await websocket.send_denial_response(response)
+            return
+
+        await send({"type": "websocket.close", "code": 1008, "reason": "Origin not allowed"})
+
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
+        scope_type = scope["type"]
+        fastapi_app = scope.get("app")
+        settings = getattr(getattr(fastapi_app, "state", None), "settings", None)
+
+        if scope_type == "websocket":
+            if settings is not None:
+                headers = Headers(scope=scope)
+                origin = headers.get("origin")
+                host = headers.get("host")
+                if not is_websocket_origin_allowed(
+                    origin,
+                    allowed_origins=settings.cors_origins,
+                    host=host,
+                ):
+                    logger.warning(
+                        "Rejected WebSocket connection from disallowed Origin: %r",
+                        origin,
+                    )
+                    await self._reject_websocket_origin(scope, receive, send)
+                    return
             await self.app(scope, receive, send)
             return
 
-        fastapi_app = scope.get("app")
-        settings = getattr(getattr(fastapi_app, "state", None), "settings", None)
+        if scope_type != "http":
+            await self.app(scope, receive, send)
+            return
+
         origins = tuple(settings.cors_origins) if settings is not None else ()
 
         if not origins:

@@ -19,6 +19,7 @@ from app.errors import (
     ArtifactExpiredError,
     ConflictError,
     NotFoundError,
+    RateLimitExceededError,
     ServiceUnavailableError,
 )
 from app.logging import log_context
@@ -40,6 +41,7 @@ from app.services.downloader import (
     download_track,
 )
 from app.services.event_broker import EventBroker, EventSubscription, InMemoryEventBroker
+from app.services.health import DiskUsageProbe, default_disk_free_bytes
 from app.services.job_store import InMemoryJobRepository, JobRepository
 from app.services.source_matcher import DEFAULT_SOURCE_MATCH_TTL_SECONDS, SourceMatcher
 from app.services.worker_pool import (
@@ -55,7 +57,12 @@ DEFAULT_TOMBSTONE_TTL_SECONDS = 300.0
 DEFAULT_RETRY_BASE_DELAY_SECONDS = 1.0
 DEFAULT_RETRY_MAX_DELAY_SECONDS = 10.0
 DEFAULT_MAX_ACTIVE_JOBS = 10
+DEFAULT_MAX_ACTIVE_JOBS_PER_IP = 2
+DEFAULT_MAX_TEMP_DISK_MB = 1024
+DEFAULT_MIN_FREE_DISK_MB = 128
 DEFAULT_CAPACITY_RETRY_AFTER_SECONDS = 5
+DEFAULT_DISK_RETRY_AFTER_SECONDS = 30
+_BYTES_PER_MIB = 1024 * 1024
 DEFAULT_ABANDONMENT_GRACE_SECONDS = 120.0
 DEFAULT_ABANDONMENT_CHECK_INTERVAL_SECONDS = 5.0
 _INJECTED_CLOCK_CHECK_INTERVAL_SECONDS = 0.02
@@ -105,6 +112,10 @@ class DownloadManager:
         sleep_fn: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter_fn: Callable[[], float] = random.random,
         max_active_jobs: int | None = None,
+        max_active_jobs_per_ip: int | None = None,
+        max_temp_disk_mb: int | None = None,
+        min_free_disk_mb: int | None = None,
+        disk_probe: DiskUsageProbe | None = None,
         max_global_concurrent_tracks: int | None = None,
         max_per_job_concurrent_tracks: int | None = None,
         worker_pool: TrackWorkerPool | None = None,
@@ -122,6 +133,37 @@ class DownloadManager:
         if resolved_max_active_jobs < 1:
             raise ValueError("max_active_jobs must be at least 1")
         self._max_active_jobs = resolved_max_active_jobs
+
+        resolved_max_active_jobs_per_ip = (
+            max_active_jobs_per_ip
+            if max_active_jobs_per_ip is not None
+            else (
+                settings.max_active_jobs_per_ip
+                if settings is not None
+                else DEFAULT_MAX_ACTIVE_JOBS_PER_IP
+            )
+        )
+        if resolved_max_active_jobs_per_ip < 1:
+            raise ValueError("max_active_jobs_per_ip must be at least 1")
+        self._max_active_jobs_per_ip = resolved_max_active_jobs_per_ip
+
+        resolved_max_temp_disk_mb = (
+            max_temp_disk_mb
+            if max_temp_disk_mb is not None
+            else (settings.max_temp_disk_mb if settings is not None else DEFAULT_MAX_TEMP_DISK_MB)
+        )
+        if resolved_max_temp_disk_mb < 1:
+            raise ValueError("max_temp_disk_mb must be at least 1")
+        self._max_temp_disk_bytes = resolved_max_temp_disk_mb * _BYTES_PER_MIB
+
+        resolved_min_free_disk_mb = (
+            min_free_disk_mb
+            if min_free_disk_mb is not None
+            else (settings.min_free_disk_mb if settings is not None else DEFAULT_MIN_FREE_DISK_MB)
+        )
+        if resolved_min_free_disk_mb < 1:
+            raise ValueError("min_free_disk_mb must be at least 1")
+        self._min_free_disk_bytes = resolved_min_free_disk_mb * _BYTES_PER_MIB
 
         resolved_grace = (
             float(abandonment_grace_seconds)
@@ -181,6 +223,16 @@ class DownloadManager:
             event_broker if event_broker is not None else InMemoryEventBroker()
         )
         self._cleanup = cleanup if cleanup is not None else CleanupManager()
+        self._temp_used_bytes_probe: Callable[[], int] = (
+            disk_probe.temp_used_bytes
+            if disk_probe is not None and disk_probe.temp_used_bytes is not None
+            else self._cleanup.total_temp_bytes
+        )
+        self._disk_free_bytes_probe: Callable[[Path], int] = (
+            disk_probe.disk_free_bytes
+            if disk_probe is not None and disk_probe.disk_free_bytes is not None
+            else default_disk_free_bytes
+        )
         self._tombstone_ttl_seconds = tombstone_ttl_seconds
         self._max_retries = max_retries
         self._retry_base_delay_seconds = retry_base_delay_seconds
@@ -216,6 +268,8 @@ class DownloadManager:
         self._cancel_events: dict[str, threading.Event] = {}
         self._eviction_timers: dict[str, asyncio.Task[None]] = {}
         self._last_observed_at: dict[str, float] = {}
+        self._active_jobs_by_ip: dict[str, set[str]] = {}
+        self._job_owner_ip: dict[str, str] = {}
         self._abandonment_watcher_task: asyncio.Task[None] | None = None
         self._shutting_down = False
 
@@ -269,20 +323,112 @@ class DownloadManager:
     def active_job_count(self) -> int:
         return self._job_repo.active_job_count()
 
-    def check_capacity(self) -> None:
+    def _release_job_owner(self, job_id: str) -> None:
+        owner_ip = self._job_owner_ip.pop(job_id, None)
+        if owner_ip is None:
+            return
+        owned = self._active_jobs_by_ip.get(owner_ip)
+        if owned is not None:
+            owned.discard(job_id)
+            if not owned:
+                del self._active_jobs_by_ip[owner_ip]
+
+    def active_job_count_for_ip(self, client_ip: str) -> int:
+        owned = self._active_jobs_by_ip.get(client_ip)
+        if not owned:
+            return 0
+        stale: list[str] = []
+        for job_id in owned:
+            job = self._job_repo.get(job_id)
+            if job is None or job.is_terminal:
+                stale.append(job_id)
+        for job_id in stale:
+            owned.discard(job_id)
+            self._job_owner_ip.pop(job_id, None)
+        if not owned:
+            self._active_jobs_by_ip.pop(client_ip, None)
+            return 0
+        return len(owned)
+
+    def check_disk_budget(self) -> None:
+        """Circuit breaker refusing new Download Jobs on temp-disk saturation or low headroom."""
+        used_bytes = self._temp_used_bytes_probe()
+        if used_bytes >= self._max_temp_disk_bytes:
+            logger.warning(
+                "Temp-disk circuit breaker tripped: active temp usage %d bytes >= budget %d bytes",
+                used_bytes,
+                self._max_temp_disk_bytes,
+            )
+            raise ServiceUnavailableError(
+                "Temporary storage budget exceeded; please retry shortly",
+                code="disk_budget_exceeded",
+                retry_after=DEFAULT_DISK_RETRY_AFTER_SECONDS,
+            )
+
+        temp_root = self._cleanup.base_dir
+        try:
+            free_bytes = self._disk_free_bytes_probe(temp_root)
+        except OSError as exc:
+            logger.warning(
+                "Temp-disk circuit breaker tripped: unable to probe free disk space at %s",
+                temp_root,
+                exc_info=exc,
+            )
+            raise ServiceUnavailableError(
+                "Temporary storage is unavailable; please retry shortly",
+                code="disk_budget_exceeded",
+                retry_after=DEFAULT_DISK_RETRY_AFTER_SECONDS,
+            ) from exc
+
+        if free_bytes < self._min_free_disk_bytes:
+            logger.warning(
+                "Temp-disk circuit breaker tripped: free space %d bytes < floor %d bytes",
+                free_bytes,
+                self._min_free_disk_bytes,
+            )
+            raise ServiceUnavailableError(
+                "Insufficient free disk space; please retry shortly",
+                code="disk_budget_exceeded",
+                retry_after=DEFAULT_DISK_RETRY_AFTER_SECONDS,
+            )
+
+    def check_capacity(self, *, client_ip: str | None = None) -> None:
         if self._shutting_down:
             raise ServiceUnavailableError(
                 "Server is shutting down; please retry shortly",
                 retry_after=DEFAULT_CAPACITY_RETRY_AFTER_SECONDS,
             )
+        self.check_disk_budget()
         if self._job_repo.active_job_count() >= self._max_active_jobs:
             raise ServiceUnavailableError(
                 "Too many active Download Jobs; please retry shortly",
                 retry_after=DEFAULT_CAPACITY_RETRY_AFTER_SECONDS,
             )
+        if (
+            client_ip is not None
+            and self.active_job_count_for_ip(client_ip) >= self._max_active_jobs_per_ip
+        ):
+            logger.warning(
+                "Per-IP active Download Job cap exceeded for client_ip=%s (limit=%d)",
+                client_ip,
+                self._max_active_jobs_per_ip,
+            )
+            raise RateLimitExceededError(
+                "Too many concurrent active Download Jobs from your IP; "
+                "wait for an active Download Job to finish",
+                code="active_job_limit_exceeded",
+                retry_after=DEFAULT_CAPACITY_RETRY_AFTER_SECONDS,
+            )
 
-    def create_job(self, name: str, type: DownloadJobType, tracks: list[TrackModel]) -> str:
-        self.check_capacity()
+    def create_job(
+        self,
+        name: str,
+        type: DownloadJobType,
+        tracks: list[TrackModel],
+        *,
+        client_ip: str | None = None,
+    ) -> str:
+        self.check_capacity(client_ip=client_ip)
         job_dir = self._cleanup.create_dir()
         try:
             job = self._job_repo.create(name, type, tracks)
@@ -293,6 +439,9 @@ class DownloadManager:
         self._cleanup.register(job_id, job_dir)
         self._cancel_events[job_id] = threading.Event()
         self._last_observed_at[job_id] = self._clock()
+        if client_ip is not None:
+            self._job_owner_ip[job_id] = client_ip
+            self._active_jobs_by_ip.setdefault(client_ip, set()).add(job_id)
         with log_context(job_id=job_id):
             logger.info(
                 "Created Download Job (%s) with %d Track(s)",
@@ -363,6 +512,7 @@ class DownloadManager:
             raise ConflictError("Download Job cannot be cancelled in its current state")
 
         self._last_observed_at.pop(job_id, None)
+        self._release_job_owner(job_id)
 
         with log_context(job_id=job_id):
             if reason == "abandoned":
@@ -452,6 +602,8 @@ class DownloadManager:
 
         self._cancel_events.clear()
         self._last_observed_at.clear()
+        self._active_jobs_by_ip.clear()
+        self._job_owner_ip.clear()
         self._event_broker.close_all()
         if self._owns_track_downloader:
             await self._track_downloader.close()
@@ -479,6 +631,7 @@ class DownloadManager:
         self._event_broker.close_job(job_id)
         self._cancel_events.pop(job_id, None)
         self._last_observed_at.pop(job_id, None)
+        self._release_job_owner(job_id)
         if tombstoned and self._tombstone_ttl_seconds > 0:
             self._schedule_tombstone_eviction(job_id)
 
@@ -633,6 +786,12 @@ class DownloadManager:
         return refreshed, release
 
     async def _run_download(self, job_id: str, tracks: list[TrackModel]) -> None:
+        try:
+            await self._execute_download(job_id, tracks)
+        finally:
+            self._release_job_owner(job_id)
+
+    async def _execute_download(self, job_id: str, tracks: list[TrackModel]) -> None:
         with log_context(job_id=job_id):
             cancel_event = self._cancel_events.get(job_id)
             if cancel_event is not None and cancel_event.is_set():
@@ -856,6 +1015,7 @@ class DownloadManager:
                 self._event_broker.close_job(job_id)
                 self._cancel_events.pop(job_id, None)
                 self._last_observed_at.pop(job_id, None)
+                self._release_job_owner(job_id)
                 logger.info("Download Job completed: %s", ready_name)
             except asyncio.CancelledError:
                 if self._shutting_down:

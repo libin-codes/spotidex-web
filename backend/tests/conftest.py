@@ -52,6 +52,38 @@ def make_mock_spotify_transport(
             return httpx.Response(200, json={"access_token": "offline-token", "expires_in": 3600})
 
         path = request.url.path
+        if path == "/v1/search":
+            return httpx.Response(
+                200,
+                json={
+                    "tracks": {"items": [_track_to_spotify_json(t) for t in tracks]},
+                    "playlists": {
+                        "items": [
+                            {
+                                "id": p.spotify_id,
+                                "name": p.name,
+                                "images": [{"url": p.cover_url}] if p.cover_url else [],
+                                "owner": {"display_name": p.creator},
+                                "tracks": {"total": p.length},
+                            }
+                            for p in playlists
+                        ]
+                    },
+                    "albums": {
+                        "items": [
+                            {
+                                "id": a.spotify_id,
+                                "name": a.name,
+                                "images": [{"url": a.cover_url}] if a.cover_url else [],
+                                "artists": [{"name": artist} for artist in a.artists],
+                                "total_tracks": a.length,
+                            }
+                            for a in albums
+                        ]
+                    },
+                },
+            )
+
         if path.startswith("/v1/tracks/"):
             track_id = path.removeprefix("/v1/tracks/")
             track = tracks_by_id.get(track_id)

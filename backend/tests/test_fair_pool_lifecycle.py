@@ -298,6 +298,7 @@ async def test_global_and_per_job_concurrency_caps_are_enforced_across_concurren
             max_global_concurrent_tracks=4,
             max_per_job_concurrent_tracks=2,
             max_active_jobs=10,
+            max_active_jobs_per_ip=10,
         ),
         spotify_transport=make_mock_spotify_transport(tracks=all_tracks, playlists=playlists),
     )
@@ -379,6 +380,7 @@ async def test_single_track_job_makes_prompt_progress_alongside_saturated_large_
             max_global_concurrent_tracks=4,
             max_per_job_concurrent_tracks=2,
             max_active_jobs=10,
+            max_active_jobs_per_ip=10,
         ),
         spotify_transport=make_mock_spotify_transport(
             tracks=[*playlist_a_tracks, *playlist_b_tracks, single_track],
@@ -1347,6 +1349,7 @@ async def test_single_slot_pool_interleaves_competing_playlists_and_prioritizes_
             tmp_path,
             max_global_concurrent_tracks=1,
             max_per_job_concurrent_tracks=1,
+            max_active_jobs_per_ip=10,
         ),
         spotify_transport=make_mock_spotify_transport(
             tracks=[*playlist_a_tracks, *playlist_b_tracks, single_track],
