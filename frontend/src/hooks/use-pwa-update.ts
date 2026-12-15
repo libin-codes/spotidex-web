@@ -66,6 +66,30 @@ export function usePwaUpdate({
   }, [isProd, serviceWorker]);
 
   useEffect(() => {
+    if (!waitingWorker) {
+      return;
+    }
+
+    const clearIfRedundant = () => {
+      if (waitingWorker.state !== "redundant") {
+        return;
+      }
+      reloadArmedRef.current = false;
+      cancelReloadListenerRef.current?.();
+      cancelReloadListenerRef.current = null;
+      setWaitingWorker((current) =>
+        current === waitingWorker ? null : current
+      );
+    };
+
+    clearIfRedundant();
+    waitingWorker.addEventListener("statechange", clearIfRedundant);
+    return () => {
+      waitingWorker.removeEventListener("statechange", clearIfRedundant);
+    };
+  }, [waitingWorker]);
+
+  useEffect(() => {
     const hideActiveToast = () => {
       if (!activeToastRef.current) {
         return;
@@ -79,6 +103,7 @@ export function usePwaUpdate({
 
     if (
       !waitingWorker ||
+      waitingWorker.state === "redundant" ||
       isDownloading ||
       reloadArmedRef.current ||
       dismissedWorkersRef.current.has(waitingWorker)
@@ -106,13 +131,19 @@ export function usePwaUpdate({
         toast: "rounded-3xl! gap-3!",
         description: "text-muted-foreground! text-xs!",
         actionButton:
-          "rounded-full! bg-primary! text-primary-foreground! h-8! px-3.5! text-xs! font-semibold!",
+          "rounded-full! bg-primary! text-primary-foreground! min-h-11! h-11! px-4! text-xs! font-semibold!",
       },
       action: {
         label: "Reload",
         onClick: () => {
           if (activeToastRef.current?.showId === showId) {
             activeToastRef.current = null;
+          }
+          if (waitingWorker.state === "redundant") {
+            setWaitingWorker((current) =>
+              current === waitingWorker ? null : current
+            );
+            return;
           }
           if (reloadArmedRef.current) {
             return;
@@ -122,13 +153,7 @@ export function usePwaUpdate({
             waitingWorker,
             {
               serviceWorker,
-              reload: () => {
-                if (reloadCallbackRef.current) {
-                  reloadCallbackRef.current();
-                } else {
-                  window.location.reload();
-                }
-              },
+              reload: reloadCallbackRef.current,
             }
           );
         },

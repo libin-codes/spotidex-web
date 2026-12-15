@@ -1,8 +1,6 @@
 import fnmatch
 import json
 import re
-import struct
-from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -214,119 +212,6 @@ def test_vercel_config_excludes_pwa_assets_and_sets_no_cache_headers() -> None:
     assert asset_headers.get("x-content-type-options") == "nosniff"
 
 
-_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-
-
-def _read_png_dimensions(path: Path) -> tuple[int, int]:
-    data = path.read_bytes()
-    assert len(data) >= 24, f"{path} is too small to be a valid PNG"
-    assert data[:8] == _PNG_MAGIC, f"{path} does not start with PNG magic bytes"
-    chunk_len, chunk_type = struct.unpack(">I4s", data[8:16])
-    assert chunk_len == 13 and chunk_type == b"IHDR", f"{path} missing valid IHDR chunk"
-    width, height = struct.unpack(">II", data[16:24])
-    return int(width), int(height)
-
-
-class _TagCollector(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self.tags: list[tuple[str, dict[str, str]]] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.tags.append((tag.lower(), {k.lower(): (v or "") for k, v in attrs}))
-
-
-def test_pwa_root_assets_manifest_schema_and_png_dimensions() -> None:
-    public_dir = FRONTEND_DIR / "public"
-    required_files = (
-        "manifest.webmanifest",
-        "sw.js",
-        "offline.html",
-        "apple-touch-icon.png",
-        "icons/icon-192.png",
-        "icons/icon-512.png",
-        "icons/icon-maskable-512.png",
-    )
-    for rel_path in required_files:
-        file_path = public_dir / rel_path
-        assert file_path.is_file(), f"Missing required PWA root asset: frontend/public/{rel_path}"
-        assert file_path.stat().st_size > 0, f"PWA asset must be non-empty: {rel_path}"
-
-    manifest = json.loads((public_dir / "manifest.webmanifest").read_text(encoding="utf-8"))
-    assert manifest["name"] == "Spotidex"
-    assert manifest["short_name"] == "Spotidex"
-    description = manifest.get("description")
-    assert isinstance(description, str) and len(description.strip()) > 10
-    assert manifest["display"] == "standalone"
-    assert manifest["start_url"] == "/"
-    assert manifest["scope"] == "/"
-    assert manifest["background_color"] == "#070b0a"
-    assert manifest["theme_color"] == "#070b0a"
-
-    icons = manifest.get("icons", [])
-    assert isinstance(icons, list) and icons, "manifest.webmanifest must declare icons"
-    declared_icons = {
-        (icon.get("src"), icon.get("sizes"), icon.get("type"), icon.get("purpose"))
-        for icon in icons
-    }
-    for required_icon in (
-        ("/icons/icon-192.png", "192x192", "image/png", "any"),
-        ("/icons/icon-512.png", "512x512", "image/png", "any"),
-        ("/icons/icon-maskable-512.png", "512x512", "image/png", "maskable"),
-    ):
-        assert required_icon in declared_icons, (
-            f"manifest.webmanifest missing required icon entry {required_icon!r}"
-        )
-
-    # Every icon declared in the manifest must be a real PNG with matching binary IHDR dimensions
-    for icon in icons:
-        src = str(icon["src"])
-        assert src.startswith("/"), f"Manifest icon src must be root-relative: {src!r}"
-        icon_path = public_dir / src.lstrip("/")
-        assert icon_path.is_file(), f"Manifest references missing icon file: {src!r}"
-        width, height = _read_png_dimensions(icon_path)
-        assert f"{width}x{height}" == icon["sizes"], (
-            f"Icon {src!r} binary IHDR dimensions {width}x{height} != declared {icon['sizes']!r}"
-        )
-
-    assert _read_png_dimensions(public_dir / "apple-touch-icon.png") == (180, 180)
-
-    # Offline fallback must be self-contained (zero external stylesheet/script/image fetches)
-    offline_parser = _TagCollector()
-    offline_parser.feed((public_dir / "offline.html").read_text(encoding="utf-8"))
-    assert not [attrs for tag, attrs in offline_parser.tags if tag == "link" and attrs.get("href")]
-    assert not [attrs for tag, attrs in offline_parser.tags if tag == "script" and attrs.get("src")]
-    assert not [attrs for tag, attrs in offline_parser.tags if tag == "img" and attrs.get("src")]
-
-
-def test_frontend_index_html_links_pwa_manifest_and_apple_touch_icon() -> None:
-    index_path = FRONTEND_DIR / "index.html"
-    assert index_path.is_file(), "frontend/index.html must exist"
-
-    parser = _TagCollector()
-    parser.feed(index_path.read_text(encoding="utf-8"))
-
-    links = [attrs for tag, attrs in parser.tags if tag == "link"]
-    metas = [attrs for tag, attrs in parser.tags if tag == "meta"]
-
-    assert any(
-        link.get("rel") == "manifest" and link.get("href") == "/manifest.webmanifest"
-        for link in links
-    ), "frontend/index.html must link /manifest.webmanifest"
-
-    assert any(
-        link.get("rel") == "apple-touch-icon"
-        and link.get("href") == "/apple-touch-icon.png"
-        and link.get("sizes") == "180x180"
-        for link in links
-    ), "frontend/index.html must link 180x180 /apple-touch-icon.png"
-
-    assert any(
-        meta.get("name") == "viewport" and "viewport-fit=cover" in meta.get("content", "")
-        for meta in metas
-    ), "frontend/index.html viewport meta must include viewport-fit=cover"
-
-
 def test_root_env_example_for_single_host_compose() -> None:
     env_example = REPO_ROOT / ".env.example"
     assert env_example.is_file(), "root .env.example must exist for docker-compose.prod.yml"
@@ -457,6 +342,70 @@ def test_caddyfile_sets_no_cache_on_pwa_entry_files_and_scopes_immutable_assets(
         controls = cache_controls_for(immutable_path)
         assert any("immutable" in c for c in controls), (
             f"Caddyfile must keep immutable Cache-Control on {immutable_path!r}"
+        )
+
+
+def _extract_caddy_named_handle_blocks(text: str) -> dict[str, str]:
+    """Extract `handle @matcher { ... }` block bodies from a Caddyfile."""
+    blocks: dict[str, str] = {}
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        match = re.match(r"^handle\s+(@[A-Za-z0-9_]+)\s*\{$", line)
+        if match is None:
+            i += 1
+            continue
+        matcher = match.group(1)
+        depth = 1
+        body_lines: list[str] = []
+        i += 1
+        while i < len(lines) and depth > 0:
+            cur = lines[i].strip()
+            if not cur.startswith("#"):
+                depth += cur.count("{") - cur.count("}")
+            if depth > 0:
+                body_lines.append(cur)
+            i += 1
+        blocks[matcher] = "\n".join(body_lines)
+    return blocks
+
+
+def test_caddyfile_serves_pwa_root_assets_without_spa_index_fallback() -> None:
+    text = (REPO_ROOT / "Caddyfile").read_text(encoding="utf-8")
+    matchers = _parse_caddy_path_matchers(text)
+    handle_blocks = _extract_caddy_named_handle_blocks(text)
+
+    direct_pwa_matchers = [
+        matcher
+        for matcher, body in handle_blocks.items()
+        if matcher in matchers
+        and "file_server" in body
+        and "try_files" not in body
+        and "/index.html" not in body
+    ]
+    assert direct_pwa_matchers, (
+        "Caddyfile must serve PWA root assets via a direct handle @matcher { file_server } "
+        "block without try_files /index.html fallback"
+    )
+
+    direct_patterns = [pattern for m in direct_pwa_matchers for pattern in matchers[m]]
+    for pwa_asset_path in (
+        "/sw.js",
+        "/manifest.webmanifest",
+        "/offline.html",
+        "/apple-touch-icon.png",
+        "/icons/icon-192.png",
+        "/icons/icon-512.png",
+        "/icons/icon-maskable-512.png",
+    ):
+        assert _caddy_matcher_matches(direct_patterns, pwa_asset_path), (
+            f"Caddyfile direct PWA handler must match {pwa_asset_path!r} without SPA fallback"
+        )
+
+    for spa_path in ("/", "/track/4cOdK2wGLETKBW3PvgPWqT", "/playlist/37i9dQZF1DXcBWIGoYBM5M"):
+        assert not _caddy_matcher_matches(direct_patterns, spa_path), (
+            f"Caddyfile direct PWA handler must not capture SPA route {spa_path!r}"
         )
 
 

@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as viteBuild } from "vite";
 import { describe, expect, it, vi } from "vitest";
-import { stampServiceWorkerVersion } from "../vite.config.ts";
+import { stampServiceWorkerVersion } from "../scripts/sw-version-plugin.ts";
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = resolve(THIS_DIR, "..");
