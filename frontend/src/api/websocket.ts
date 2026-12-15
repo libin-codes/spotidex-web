@@ -22,8 +22,26 @@ export function connectDownloadProgress(
 
     ws.onmessage = (event) => {
       reconnectAttempts = 0;
-      const job: DownloadJob = JSON.parse(event.data);
-      if (job.status === "completed" || job.status === "failed") {
+      const payload: unknown = JSON.parse(event.data);
+      if (payload && typeof payload === "object" && "type" in payload) {
+        const frameType = (payload as { type?: unknown }).type;
+        if (frameType === "ping") {
+          if (ws?.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "pong" }));
+          }
+          return;
+        }
+        if (frameType === "pong") {
+          return;
+        }
+      }
+
+      const job = payload as DownloadJob;
+      if (
+        job.status === "completed" ||
+        job.status === "failed" ||
+        job.status === "cancelled"
+      ) {
         reachedTerminal = true;
       }
       onUpdate(job);

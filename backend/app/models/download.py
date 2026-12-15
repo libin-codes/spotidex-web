@@ -32,6 +32,16 @@ class DownloadStatus(StrEnum):
     PACKAGING = "packaging"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+TERMINAL_DOWNLOAD_STATUSES: frozenset[DownloadStatus] = frozenset(
+    {
+        DownloadStatus.COMPLETED,
+        DownloadStatus.FAILED,
+        DownloadStatus.CANCELLED,
+    }
+)
 
 
 class DownloadJob(BaseModel):
@@ -48,6 +58,10 @@ class DownloadJob(BaseModel):
     filename: str | None = None
     file_size: int | None = None
     expires_at: str | None = None
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.status in TERMINAL_DOWNLOAD_STATUSES
 
 
 class DownloadResponse(BaseModel):

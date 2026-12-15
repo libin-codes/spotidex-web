@@ -1,4 +1,5 @@
 from app.models.download import (
+    TERMINAL_DOWNLOAD_STATUSES,
     DownloadJob,
     DownloadJobType,
     DownloadResponse,
@@ -26,6 +27,7 @@ __all__ = [
     "TrackDownloadProgress",
     "DownloadJobType",
     "DownloadStatus",
+    "TERMINAL_DOWNLOAD_STATUSES",
     "DownloadJob",
     "DownloadResponse",
 ]
