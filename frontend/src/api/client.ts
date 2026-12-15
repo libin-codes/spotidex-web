@@ -201,3 +201,27 @@ export async function getDownloadJob(jobId: string): Promise<DownloadJob> {
 export function getDownloadFileUrl(jobId: string): string {
   return buildApiUrl(`/download/${encodeURIComponent(jobId)}/file`);
 }
+
+export type ArtifactProbeResult = "available" | "expired" | "missing" | "error";
+
+export async function probeDownloadArtifact(
+  jobId: string,
+): Promise<ArtifactProbeResult> {
+  try {
+    const res = await fetch(getDownloadFileUrl(jobId), {
+      method: "HEAD",
+    });
+    if (res.ok) {
+      return "available";
+    }
+    if (res.status === 410) {
+      return "expired";
+    }
+    if (res.status === 404) {
+      return "missing";
+    }
+    return "error";
+  } catch {
+    return "error";
+  }
+}

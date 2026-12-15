@@ -1,14 +1,14 @@
 import { AnimatePresence, motion } from "motion/react";
-import { cn, formatFileSize } from "@/lib/utils";
+import { Check, Download, Loader2, RotateCcw } from "lucide-react";
+import {
+  IDLE_DOWNLOAD_SNAPSHOT,
+  type DownloadSessionSnapshot,
+} from "@/lib/download-job-session";
 import { LIQUID_SNAPPY } from "@/lib/motion";
-import { Check, Loader2, Download, RotateCcw } from "lucide-react";
-import type { DownloadJob } from "@/api/types";
+import { cn, formatFileSize } from "@/lib/utils";
 
 type DownloadButtonProps = {
-  job?: DownloadJob | null;
-  isPending?: boolean;
-  fileUrl?: string | null;
-  isExpired?: boolean;
+  session?: DownloadSessionSnapshot;
   onClick?: () => void;
   onManualSave?: () => void;
   className?: string;
@@ -17,40 +17,38 @@ type DownloadButtonProps = {
 };
 
 export function DownloadButton({
-  job = null,
-  isPending = false,
-  fileUrl = null,
-  isExpired = false,
+  session = IDLE_DOWNLOAD_SNAPSHOT,
   disabled = false,
   onClick,
   onManualSave,
   className,
   idleLabel = "Save MP3",
 }: DownloadButtonProps) {
-  const status = job?.status ?? (isPending ? "pending" : null);
-  const isPreparing = status === "pending";
-  const isDownloading = status === "downloading";
-  const isPackaging = status === "packaging";
-  const isCompleted = status === "completed";
-  const isFailed = status === "failed";
-  const isCancelled = status === "cancelled";
-  const isWorking = isPreparing || isDownloading || isPackaging;
-  const isReadyToSave = isCompleted && !!fileUrl && !isExpired;
-  const isCompletedExpired = isCompleted && (!fileUrl || isExpired);
-  const isIdleLike = status === null || isCancelled;
+  const {
+    phase,
+    job,
+    isDownloading: isWorking,
+    progressPercent: progress,
+    fileUrl,
+    artifactFilename,
+    artifactSizeBytes,
+    artifactKind: kindLabel,
+  } = session;
+
+  const isPreparing = phase === "submitting" || phase === "queued";
+  const isDownloadingPhase = phase === "downloading";
+  const isPackaging = phase === "packaging";
+  const isReadyToSave = phase === "ready" && !!fileUrl;
+  const isCompletedExpired = phase === "expired";
+  const isFailed = phase === "failed";
+  const isCancelled = phase === "cancelled";
+  const isIdleLike = phase === "idle" || isCancelled;
   const isLocked = isWorking || (isIdleLike && disabled);
 
-  const progress = isDownloading
-    ? Math.min(99, Math.max(0, Math.round(job?.overall_progress ?? 0)))
-    : isPackaging
-      ? 97
-      : 0;
-
   const isFinalizingTrack =
-    isDownloading && job?.type === "track" && progress >= 97;
+    isDownloadingPhase && job?.type === "track" && progress >= 97;
 
-  const sizeLabel = formatFileSize(job?.file_size);
-  const kindLabel = job?.type === "track" ? "MP3" : "ZIP";
+  const sizeLabel = formatFileSize(artifactSizeBytes);
 
   const stateKey = isReadyToSave
     ? "ready"
@@ -58,7 +56,11 @@ export function DownloadButton({
       ? "expired"
       : isFinalizingTrack
         ? "finalizing"
-        : (status ?? (disabled ? "disabled" : "idle"));
+        : isPreparing
+          ? "preparing"
+          : phase === "idle" && disabled
+            ? "disabled"
+            : phase;
 
   const sharedClasses = cn(
     "relative flex h-12 w-full items-center justify-center overflow-hidden rounded-full px-5 text-[15.5px] font-semibold tracking-[-0.015em] transition-colors cursor-pointer",
@@ -72,12 +74,12 @@ export function DownloadButton({
     isWorking && "lg-capsule",
     isFailed &&
       "bg-destructive-soft text-destructive ring-1 ring-inset ring-destructive/22 backdrop-blur-md hover:brightness-95",
-    className
+    className,
   );
 
   const labelContent = (
     <>
-      {(isDownloading || isPackaging) && (
+      {(isDownloadingPhase || isPackaging) && (
         <motion.span
           className="absolute inset-0 origin-left bg-primary-vivid/28"
           initial={{ scaleX: 0 }}
@@ -96,7 +98,7 @@ export function DownloadButton({
           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
           className="tabular relative z-10 inline-flex items-center gap-2"
         >
-          {(status === null || isReadyToSave || (isCancelled && disabled)) && (
+          {(phase === "idle" || isReadyToSave || (isCancelled && disabled)) && (
             <Download className="size-[18px]" strokeWidth={2.2} aria-hidden="true" />
           )}
           {isWorking && (
@@ -112,7 +114,7 @@ export function DownloadButton({
 
           {isIdleLike && idleLabel}
           {isPreparing && "Preparing download…"}
-          {isDownloading &&
+          {isDownloadingPhase &&
             (isFinalizingTrack
               ? "Finalizing MP3…"
               : `Downloading… ${progress}%`)}
@@ -131,7 +133,7 @@ export function DownloadButton({
       {isReadyToSave && fileUrl ? (
         <motion.a
           href={fileUrl}
-          download={job?.filename ?? undefined}
+          download={artifactFilename ?? undefined}
           rel="noopener"
           onClick={onManualSave}
           whileTap={{ scale: 0.975 }}

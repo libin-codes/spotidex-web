@@ -23,19 +23,12 @@ export function TrackCard({
   onClear,
 }: TrackCardProps) {
   const { data: track, isLoading, isError, refetch } = useTrack(trackId);
-  const { download, job, fileUrl, isExpired, onManualSave, isPending } =
-    useDownload();
+  const { session, startTrack, markArtifactSaved } = useDownload();
   const cardGlare = useLiquidPointer<HTMLElement>();
 
-  const isDownloading =
-    isPending ||
-    job?.status === "downloading" ||
-    job?.status === "pending" ||
-    job?.status === "packaging";
-
   useEffect(() => {
-    onDownloadingChange?.(isDownloading);
-  }, [isDownloading, onDownloadingChange]);
+    onDownloadingChange?.(session.isDownloading);
+  }, [session.isDownloading, onDownloadingChange]);
 
   useEffect(() => {
     onLoadingChange?.(isLoading);
@@ -131,13 +124,10 @@ export function TrackCard({
 
         <div className="relative z-10 mt-5">
           <DownloadButton
-            job={job}
-            isPending={isPending}
-            fileUrl={fileUrl}
-            isExpired={isExpired}
+            session={session}
             idleLabel="Save MP3"
-            onClick={() => download(track.spotify_id)}
-            onManualSave={onManualSave}
+            onClick={() => startTrack(track.spotify_id)}
+            onManualSave={markArtifactSaved}
           />
         </div>
       </article>

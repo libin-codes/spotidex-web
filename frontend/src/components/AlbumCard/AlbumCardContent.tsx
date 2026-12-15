@@ -38,22 +38,15 @@ export default function AlbumCardContent({
     toggleAll,
   } = useTrackSelection(trackIds);
 
-  const { job, fileUrl, isExpired, onManualSave, downloadAlbum, reset, isPending } =
-    useDownload();
-
-  const isDownloading =
-    isPending ||
-    job?.status === "downloading" ||
-    job?.status === "pending" ||
-    job?.status === "packaging";
+  const { session, startAlbum, markArtifactSaved, reset } = useDownload();
 
   useEffect(() => {
-    onDownloadingChange?.(isDownloading);
-  }, [isDownloading, onDownloadingChange]);
+    onDownloadingChange?.(session.isDownloading);
+  }, [session.isDownloading, onDownloadingChange]);
 
   const handleDownload = useCallback(() => {
-    downloadAlbum(album.spotify_id, selectedTrackIds);
-  }, [album.spotify_id, selectedTrackIds, downloadAlbum]);
+    startAlbum(album.spotify_id, selectedTrackIds);
+  }, [album.spotify_id, selectedTrackIds, startAlbum]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -73,15 +66,12 @@ export default function AlbumCardContent({
         totalTracks={uniqueTracks.length}
         isAllSelected={isAllSelected}
         onToggleAll={toggleAll}
-        job={job}
+        session={session}
       />
       <TrackContainerFooter
-        job={job}
-        isPending={isPending}
-        fileUrl={fileUrl}
-        isExpired={isExpired}
+        session={session}
         onDownloadClick={handleDownload}
-        onManualSave={onManualSave}
+        onManualSave={markArtifactSaved}
         onReset={reset}
         selectedCount={selectedCount}
         coverUrl={album.cover_url}
