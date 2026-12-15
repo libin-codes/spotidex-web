@@ -5,3 +5,12 @@
 __pycache__/
 *.py[cod]
 .uv/
+tests/
+.pytest_cache/
+.ruff_cache/
+.pyright/
+*.sqlite3*
+*.db*
+downloads/
+.git
+.DS_Store

@@ -1,0 +1,51 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - path: ./backend/.env
+        required: false
+      - path: ${ENV_FILE:-./.env}
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      CACHE_DB_PATH: ${CACHE_DB_PATH:-/data/spotidex_cache.db}
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    volumes:
+      # Persists Spotify metadata & Source Match SQLite WAL cache across restarts (ADR-0001).
+      # Transcoded MP3/ZIP Artifacts stay strictly ephemeral in /tmp.
+      - spotidex_cache:/data
+    # ADR-0002: single-replica invariant — Download Job state, WebSocket pub/sub,
+    # fair Track Task worker pool, and per-IP rate limiting run in-process.
+    deploy:
+      replicas: 1
+    restart: unless-stopped
+
+  caddy:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: production
+      args:
+        VITE_API_BASE_URL: /api
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  spotidex_cache:
+  caddy_data:
+  caddy_config:
