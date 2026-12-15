@@ -1,13 +1,11 @@
 import { useState } from "react";
 
 export function useTrackSelection(ids: string[]) {
-  
+  const uniqueIds = Array.from(new Set(ids));
 
   const [selectedIds, setSelectedIds] = useState(
-    () => new Set(ids),
+    () => new Set(uniqueIds),
   );
-
-
 
   function toggle(id: string) {
     setSelectedIds((prev) => {
@@ -19,16 +17,15 @@ export function useTrackSelection(ids: string[]) {
         next.add(id);
       }
 
-    
       return next;
     });
   }
 
   function toggleAll() {
     setSelectedIds((prev) => {
-      const next = prev.size === ids.length ? new Set<string>() : new Set(ids);
+      const next =
+        prev.size === uniqueIds.length ? new Set<string>() : new Set(uniqueIds);
 
-    
       return next;
     });
   }
@@ -36,7 +33,7 @@ export function useTrackSelection(ids: string[]) {
   return {
     selectedIds,
     selectedCount: selectedIds.size,
-    isAllSelected: selectedIds.size === ids.length,
+    isAllSelected: uniqueIds.length > 0 && selectedIds.size === uniqueIds.length,
     toggle,
     toggleAll,
   };

@@ -1,6 +1,21 @@
 from enum import StrEnum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
+
+MAX_REQUESTED_TRACK_IDS = 5000
+
+
+class TrackDownloadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    spotify_id: str
+
+
+class CollectionDownloadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    spotify_id: str
+    track_ids: list[str] | None = Field(default=None, max_length=MAX_REQUESTED_TRACK_IDS)
 
 
 class TrackDownloadStatus(StrEnum):

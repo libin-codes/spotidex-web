@@ -24,10 +24,22 @@ from app.services.download_manager import DownloadManager
 from app.services.downloader import _sanitize_filename_part
 from app.services.event_broker import EventBroker, InMemoryEventBroker
 from app.services.job_store import InMemoryJobRepository, JobRepository
+from tests.conftest import make_mock_spotify_transport
+
+TRACK_ID_0 = "TrackZero0000000000000"
+TRACK_ID_1 = "TrackOne00000000000001"
+TRACK_ID_2 = "TrackTwo00000000000002"
+TRACK_ID_3 = "TrackThree000000000003"
+FAIL_TRACK_ID = "FailTrack0000000000001"
+CANCEL_TRACK_ID = "CancelTrack00000000001"
+PLAYLIST_ID_FANOUT = "PlaylistFanout00000001"
+PLAYLIST_ID_CANCEL = "PlaylistCancel00000001"
 
 
 def _offline_settings(tmp_path: Path, **overrides: object) -> Settings:
     base: dict[str, object] = {
+        "client_id": "test-client-id",
+        "client_secret": "test-client-secret",
         "temp_dir": tmp_path / "tmp",
         "cache_db_path": tmp_path / "cache" / "cache.sqlite3",
     }
@@ -43,7 +55,7 @@ def _write_fake_mp3(track: TrackModel, output_dir: str) -> None:
 
 
 def _sample_track(
-    spotify_id: str = "track-1",
+    spotify_id: str = TRACK_ID_1,
     name: str = "Night Drive",
     artist: str = "Artist One",
 ) -> TrackModel:
@@ -195,11 +207,15 @@ def test_websocket_mid_download_reconnect_receives_immediate_snapshot_and_live_u
         _write_fake_mp3(track, output_dir)
 
     monkeypatch.setattr("app.services.download_manager.download_track", _pausing_download)
-    app = create_app(settings=_offline_settings(tmp_path))
+    track = _sample_track()
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
 
     with TestClient(app) as client:
         try:
-            post_res = client.post("/download/track", json=_sample_track().model_dump())
+            post_res = client.post("/download/track", json={"spotify_id": track.spotify_id})
             assert post_res.status_code == 200
             job_id = post_res.json()["job_id"]
             assert reached_midpoint.wait(timeout=2.0)
@@ -269,24 +285,30 @@ def test_websocket_fans_out_updates_to_multiple_concurrent_subscribers(
         _write_fake_mp3(track, output_dir)
 
     monkeypatch.setattr("app.services.download_manager.download_track", _pausing_download)
-    app = create_app(settings=_offline_settings(tmp_path))
 
     playlist = PlaylistModel(
-        spotify_id="pl-fanout",
+        spotify_id=PLAYLIST_ID_FANOUT,
         name="Fanout Playlist",
         cover_url="",
         creator="Tester",
         length=2,
         tracks=[
-            _sample_track("t1", "Song One", "Artist A"),
-            _sample_track("t2", "Song Two", "Artist B"),
+            _sample_track(TRACK_ID_1, "Song One", "Artist A"),
+            _sample_track(TRACK_ID_2, "Song Two", "Artist B"),
         ],
         duration_seconds=360,
+    )
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        spotify_transport=make_mock_spotify_transport(playlists=[playlist]),
     )
 
     with TestClient(app) as client:
         try:
-            post_res = client.post("/download/playlist", json=playlist.model_dump())
+            post_res = client.post(
+                "/download/playlist",
+                json={"spotify_id": playlist.spotify_id},
+            )
             assert post_res.status_code == 200
             job_id = post_res.json()["job_id"]
             assert started.wait(timeout=2.0)
@@ -346,11 +368,15 @@ def test_websocket_sends_periodic_ping_heartbeats_and_responds_to_client_ping(
         _write_fake_mp3(track, output_dir)
 
     monkeypatch.setattr("app.services.download_manager.download_track", _pausing_download)
-    app = create_app(settings=_offline_settings(tmp_path, ws_heartbeat_interval_seconds=0.05))
+    track = _sample_track()
+    app = create_app(
+        settings=_offline_settings(tmp_path, ws_heartbeat_interval_seconds=0.05),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
 
     with TestClient(app) as client:
         try:
-            post_res = client.post("/download/track", json=_sample_track().model_dump())
+            post_res = client.post("/download/track", json={"spotify_id": track.spotify_id})
             assert post_res.status_code == 200
             job_id = post_res.json()["job_id"]
             assert started.wait(timeout=2.0)
@@ -414,7 +440,11 @@ async def test_http_status_fallback_returns_snapshots_and_structured_404(
         _write_fake_mp3(track, output_dir)
 
     monkeypatch.setattr("app.services.download_manager.download_track", _pausing_download)
-    app = create_app(settings=_offline_settings(tmp_path))
+    track = _sample_track()
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
 
     try:
         async with app.router.lifespan_context(app):
@@ -427,7 +457,10 @@ async def test_http_status_fallback_returns_snapshots_and_structured_404(
                     "code": "not_found",
                 }
 
-                post_res = await client.post("/download/track", json=_sample_track().model_dump())
+                post_res = await client.post(
+                    "/download/track",
+                    json={"spotify_id": track.spotify_id},
+                )
                 assert post_res.status_code == 200
                 job_id = post_res.json()["job_id"]
 
@@ -500,24 +533,30 @@ def test_delete_cancels_in_flight_job_notifies_subscribers_and_stops_remaining_t
     monkeypatch.setattr("app.services.download_manager.MAX_CONCURRENT", 1)
 
     playlist = PlaylistModel(
-        spotify_id="pl-cancel",
+        spotify_id=PLAYLIST_ID_CANCEL,
         name="Cancel Playlist",
         cover_url="",
         creator="Tester",
         length=4,
         tracks=[
-            _sample_track("t0", "Track Zero", "Artist A"),
-            _sample_track("t1", "Track One", "Artist B"),
-            _sample_track("t2", "Track Two", "Artist C"),
-            _sample_track("t3", "Track Three", "Artist D"),
+            _sample_track(TRACK_ID_0, "Track Zero", "Artist A"),
+            _sample_track(TRACK_ID_1, "Track One", "Artist B"),
+            _sample_track(TRACK_ID_2, "Track Two", "Artist C"),
+            _sample_track(TRACK_ID_3, "Track Three", "Artist D"),
         ],
         duration_seconds=720,
     )
 
-    app = create_app(settings=_offline_settings(tmp_path))
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        spotify_transport=make_mock_spotify_transport(playlists=[playlist]),
+    )
     with TestClient(app) as client:
         try:
-            post_res = client.post("/download/playlist", json=playlist.model_dump())
+            post_res = client.post(
+                "/download/playlist",
+                json={"spotify_id": playlist.spotify_id},
+            )
             assert post_res.status_code == 200
             job_id = post_res.json()["job_id"]
             assert first_started.wait(timeout=2.0)
@@ -572,7 +611,7 @@ def test_delete_cancels_in_flight_job_notifies_subscribers_and_stops_remaining_t
             # Release the first track thread and verify remaining queued tracks never start
             release_first.set()
             assert first_exited.wait(timeout=2.0)
-            assert started_tracks == ["t0"]
+            assert started_tracks == [TRACK_ID_0]
             assert not job_dir.exists()
             assert app.state.event_broker.subscriber_count(job_id) == 0
         finally:
@@ -592,7 +631,11 @@ async def test_delete_unknown_and_completed_job_returns_404_and_409(
         _write_fake_mp3(track, output_dir)
 
     monkeypatch.setattr("app.services.download_manager.download_track", _instant_download)
-    app = create_app(settings=_offline_settings(tmp_path))
+    track = _sample_track()
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
 
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
@@ -604,7 +647,7 @@ async def test_delete_unknown_and_completed_job_returns_404_and_409(
                 "code": "not_found",
             }
 
-            post_res = await client.post("/download/track", json=_sample_track().model_dump())
+            post_res = await client.post("/download/track", json={"spotify_id": track.spotify_id})
             assert post_res.status_code == 200
             job_id = post_res.json()["job_id"]
 
@@ -646,10 +689,15 @@ def test_completed_job_tombstone_returns_410_then_fully_evicts_from_ram(
         cleanup=cleanup,
         tombstone_ttl_seconds=0.25,
     )
-    app = create_app(settings=_offline_settings(tmp_path), download_manager=manager)
+    track = _sample_track()
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        download_manager=manager,
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
 
     with TestClient(app) as client:
-        post_res = client.post("/download/track", json=_sample_track().model_dump())
+        post_res = client.post("/download/track", json={"spotify_id": track.spotify_id})
         assert post_res.status_code == 200
         job_id = post_res.json()["job_id"]
 
@@ -719,7 +767,13 @@ def test_failed_and_cancelled_jobs_retain_tombstone_then_evict_from_ram(
         cleanup=cleanup,
         tombstone_ttl_seconds=300.0,
     )
-    app = create_app(settings=_offline_settings(tmp_path), download_manager=manager)
+    fail_track = _sample_track(FAIL_TRACK_ID, "Failing Track")
+    cancel_track = _sample_track(CANCEL_TRACK_ID, "Cancelling Track")
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        download_manager=manager,
+        spotify_transport=make_mock_spotify_transport(tracks=[fail_track, cancel_track]),
+    )
 
     started_cancel = threading.Event()
     release_cancel = threading.Event()
@@ -729,7 +783,7 @@ def test_failed_and_cancelled_jobs_retain_tombstone_then_evict_from_ram(
         _output_dir: str,
         _on_progress: Callable[[float], None],
     ) -> None:
-        if track.spotify_id == "fail-track":
+        if track.spotify_id == FAIL_TRACK_ID:
             raise RuntimeError("synthetic extraction failure")
         started_cancel.set()
         release_cancel.wait(timeout=5.0)
@@ -741,7 +795,7 @@ def test_failed_and_cancelled_jobs_retain_tombstone_then_evict_from_ram(
             # 1. Failed job enters tombstone window immediately upon failing
             fail_res = client.post(
                 "/download/track",
-                json=_sample_track("fail-track", "Failing Track").model_dump(),
+                json={"spotify_id": fail_track.spotify_id},
             )
             assert fail_res.status_code == 200
             fail_job_id = fail_res.json()["job_id"]
@@ -762,7 +816,7 @@ def test_failed_and_cancelled_jobs_retain_tombstone_then_evict_from_ram(
             # 2. Cancelled job enters tombstone window immediately upon DELETE
             cancel_post = client.post(
                 "/download/track",
-                json=_sample_track("cancel-track", "Cancelling Track").model_dump(),
+                json={"spotify_id": cancel_track.spotify_id},
             )
             assert cancel_post.status_code == 200
             cancel_job_id = cancel_post.json()["job_id"]
@@ -816,11 +870,16 @@ def test_websocket_enforces_bounded_subscriber_cap_with_1013(
 
     monkeypatch.setattr("app.services.download_manager.download_track", _pausing_download)
     broker = InMemoryEventBroker(max_subscribers_per_job=1)
-    app = create_app(settings=_offline_settings(tmp_path), event_broker=broker)
+    track = _sample_track()
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        event_broker=broker,
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
 
     with TestClient(app) as client:
         try:
-            post_res = client.post("/download/track", json=_sample_track().model_dump())
+            post_res = client.post("/download/track", json={"spotify_id": track.spotify_id})
             assert post_res.status_code == 200
             job_id = post_res.json()["job_id"]
             assert started.wait(timeout=2.0)

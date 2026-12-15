@@ -14,6 +14,9 @@ from app.logging import ContextFilter, JsonFormatter
 from app.main import create_app
 from app.models import DownloadStatus, TrackModel
 from app.services.downloader import _sanitize_filename_part
+from tests.conftest import make_mock_spotify_transport
+
+FOUNDATION_TRACK_ID = "1111111111111111111111"
 
 
 def _test_settings(tmp_path: Path, **overrides: object) -> Settings:
@@ -30,7 +33,7 @@ def _test_settings(tmp_path: Path, **overrides: object) -> Settings:
 
 def _sample_track() -> TrackModel:
     return TrackModel(
-        spotify_id="track-1",
+        spotify_id=FOUNDATION_TRACK_ID,
         name="Foundation Song",
         cover_url="",
         artists=["Test Artist"],
@@ -102,14 +105,18 @@ async def test_lifespan_shutdown_cleans_active_job_dirs_and_tasks(
         release.wait(timeout=5.0)
 
     monkeypatch.setattr("app.services.download_manager.download_track", _blocking_download)
-    app = create_app(settings=_test_settings(tmp_path))
+    track = _sample_track()
+    app = create_app(
+        settings=_test_settings(tmp_path, client_id="test-id", client_secret="test-secret"),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
 
     job_dir_path: Path | None = None
     try:
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                res = await client.post("/download/track", json=_sample_track().model_dump())
+                res = await client.post("/download/track", json={"spotify_id": track.spotify_id})
                 assert res.status_code == 200
                 job_id = res.json()["job_id"]
 
@@ -147,14 +154,21 @@ async def test_multiple_app_instances_have_isolated_state(
 ) -> None:
     monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
 
-    app_a = create_app(settings=_test_settings(tmp_path / "a"))
-    app_b = create_app(settings=_test_settings(tmp_path / "b"))
+    track = _sample_track()
+    app_a = create_app(
+        settings=_test_settings(tmp_path / "a", client_id="test-id", client_secret="test-secret"),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
+    app_b = create_app(
+        settings=_test_settings(tmp_path / "b", client_id="test-id", client_secret="test-secret"),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
 
     async with app_a.router.lifespan_context(app_a), app_b.router.lifespan_context(app_b):
         client_a = httpx.AsyncClient(transport=httpx.ASGITransport(app=app_a), base_url="http://a")
         client_b = httpx.AsyncClient(transport=httpx.ASGITransport(app=app_b), base_url="http://b")
         async with client_a, client_b:
-            res = await client_a.post("/download/track", json=_sample_track().model_dump())
+            res = await client_a.post("/download/track", json={"spotify_id": track.spotify_id})
             assert res.status_code == 200
             job_id = res.json()["job_id"]
 
@@ -223,14 +237,18 @@ async def test_download_job_logs_correlate_request_id_and_job_id_and_expired_art
     prev_level = dm_logger.level
     dm_logger.setLevel(logging.INFO)
 
-    app = create_app(settings=_test_settings(tmp_path))
+    track = _sample_track()
+    app = create_app(
+        settings=_test_settings(tmp_path, client_id="test-id", client_secret="test-secret"),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
     try:
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 post_res = await client.post(
                     "/download/track",
-                    json=_sample_track().model_dump(),
+                    json={"spotify_id": track.spotify_id},
                     headers={"X-Request-ID": "dl-req-900"},
                 )
                 assert post_res.status_code == 200
@@ -270,13 +288,22 @@ async def test_lifespan_shutdown_removes_completed_artifacts_and_cancels_timers(
 ) -> None:
     monkeypatch.setattr("app.services.download_manager.download_track", _instant_fake_download)
 
-    app = create_app(settings=_test_settings(tmp_path, artifact_ttl_seconds=300))
+    track = _sample_track()
+    app = create_app(
+        settings=_test_settings(
+            tmp_path,
+            client_id="test-id",
+            client_secret="test-secret",
+            artifact_ttl_seconds=300,
+        ),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
     job_dir_path: Path | None = None
 
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            res = await client.post("/download/track", json=_sample_track().model_dump())
+            res = await client.post("/download/track", json={"spotify_id": track.spotify_id})
             assert res.status_code == 200
             job_id = res.json()["job_id"]
 

@@ -13,18 +13,26 @@ from app.config import Settings
 from app.main import create_app
 from app.models import DownloadStatus, PlaylistModel, TrackModel
 from app.services.downloader import _sanitize_filename_part
+from tests.conftest import make_mock_spotify_transport
+
+TRACK_ID_1 = "1111111111111111111111"
+TRACK_ID_2 = "2222222222222222222222"
+TRACK_ID_WS = "3333333333333333333333"
+PLAYLIST_ID_1 = "7DgPQwzEoUVfQYBiMLER9Z"
 
 
 def _offline_settings(tmp_path: Path) -> Settings:
     return Settings(
         _env_file=None,  # type: ignore[call-arg]
+        client_id="test-client-id",
+        client_secret="test-client-secret",
         temp_dir=tmp_path / "tmp",
         cache_db_path=tmp_path / "cache" / "cache.sqlite3",
     )
 
 
 def _sample_track(
-    spotify_id: str = "track-1",
+    spotify_id: str = TRACK_ID_1,
     name: str = "Café / Night",
     artist: str = "Artist One",
 ) -> TrackModel:
@@ -60,12 +68,15 @@ async def test_single_track_pipeline_and_repeatable_file_serve(
 ) -> None:
     monkeypatch.setattr("app.services.download_manager.download_track", _fake_download_track)
 
-    app = create_app(settings=_offline_settings(tmp_path))
+    track = _sample_track()
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            track = _sample_track()
-            post_res = await client.post("/download/track", json=track.model_dump())
+            post_res = await client.post("/download/track", json={"spotify_id": track.spotify_id})
             assert post_res.status_code == 200
             job_id = post_res.json()["job_id"]
 
@@ -124,24 +135,33 @@ async def test_playlist_prebuilds_disk_zip_and_emits_packaging_status(
     monkeypatch.setattr("app.services.download_manager.download_track", _gated_download_track)
 
     playlist = PlaylistModel(
-        spotify_id="pl-1",
+        spotify_id=PLAYLIST_ID_1,
         name="Summer Vibes ☀",
         cover_url="",
         creator="Tester",
         length=2,
         tracks=[
-            _sample_track("t1", "Song One", "Artist A"),
-            _sample_track("t2", "Song Two", "Artist B"),
+            _sample_track(TRACK_ID_1, "Song One", "Artist A"),
+            _sample_track(TRACK_ID_2, "Song Two", "Artist B"),
         ],
         duration_seconds=360,
     )
 
-    app = create_app(settings=_offline_settings(tmp_path))
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        spotify_transport=make_mock_spotify_transport(playlists=[playlist]),
+    )
     try:
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-                post_res = await client.post("/download/playlist", json=playlist.model_dump())
+                post_res = await client.post(
+                    "/download/playlist",
+                    json={
+                        "spotify_id": playlist.spotify_id,
+                        "track_ids": [t.spotify_id for t in playlist.tracks],
+                    },
+                )
                 assert post_res.status_code == 200
                 job_id = post_res.json()["job_id"]
 
@@ -196,10 +216,13 @@ def test_websocket_reconnect_after_completion_returns_snapshot(
 ) -> None:
     monkeypatch.setattr("app.services.download_manager.download_track", _fake_download_track)
 
-    app = create_app(settings=_offline_settings(tmp_path))
+    track = _sample_track(TRACK_ID_WS, "Reconnect Track", "Artist WS")
+    app = create_app(
+        settings=_offline_settings(tmp_path),
+        spotify_transport=make_mock_spotify_transport(tracks=[track]),
+    )
     with TestClient(app) as client:
-        track = _sample_track("t-ws", "Reconnect Track", "Artist WS")
-        post_res = client.post("/download/track", json=track.model_dump())
+        post_res = client.post("/download/track", json={"spotify_id": track.spotify_id})
         assert post_res.status_code == 200
         job_id = post_res.json()["job_id"]
 

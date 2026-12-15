@@ -136,7 +136,7 @@ export function TrackCard({
             fileUrl={fileUrl}
             isExpired={isExpired}
             idleLabel="Save MP3"
-            onClick={() => download(track)}
+            onClick={() => download(track.spotify_id)}
             onManualSave={onManualSave}
           />
         </div>

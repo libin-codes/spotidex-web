@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
+  ApiError,
   downloadTrack,
   downloadPlaylist,
   downloadAlbum,
@@ -9,12 +10,7 @@ import {
 } from "@/api/client";
 import { connectDownloadProgress } from "@/api/websocket";
 import { formatFileSize } from "@/lib/utils";
-import type {
-  TrackModel,
-  PlaylistModel,
-  AlbumModel,
-  DownloadJob,
-} from "@/api/types";
+import type { DownloadJob } from "@/api/types";
 
 const EXPIRY_BUFFER_MS = 5_000;
 const REFRESH_TTL_MS = 295_000;
@@ -49,8 +45,12 @@ export function useDownload() {
     setJob(null);
   }, []);
 
-  const onMutationError = useCallback(() => {
+  const onMutationError = useCallback((error: Error) => {
     setJob(null);
+    if (error instanceof ApiError && error.message) {
+      toast.error(error.message);
+      return;
+    }
     toast.error("Couldn't start download. Check your connection and try again.");
   }, []);
 
@@ -145,17 +145,27 @@ export function useDownload() {
   }, [jobId, job, isExpired]);
 
   const download = useCallback(
-    (track: TrackModel) => trackMutation.mutate(track),
+    (spotifyId: string) => trackMutation.mutate(spotifyId),
     [trackMutation],
   );
 
-  const downloadPlaylistTrack = useCallback(
-    (playlist: PlaylistModel) => playlistMutation.mutate(playlist),
+  const downloadPlaylistTracks = useCallback(
+    (spotifyId: string, trackIds?: string[]) =>
+      playlistMutation.mutate(
+        trackIds !== undefined
+          ? { spotify_id: spotifyId, track_ids: trackIds }
+          : { spotify_id: spotifyId },
+      ),
     [playlistMutation],
   );
 
-  const downloadAlbumTrack = useCallback(
-    (album: AlbumModel) => albumMutation.mutate(album),
+  const downloadAlbumTracks = useCallback(
+    (spotifyId: string, trackIds?: string[]) =>
+      albumMutation.mutate(
+        trackIds !== undefined
+          ? { spotify_id: spotifyId, track_ids: trackIds }
+          : { spotify_id: spotifyId },
+      ),
     [albumMutation],
   );
 
@@ -182,8 +192,8 @@ export function useDownload() {
     isExpired,
     onManualSave,
     download,
-    downloadPlaylist: downloadPlaylistTrack,
-    downloadAlbum: downloadAlbumTrack,
+    downloadPlaylist: downloadPlaylistTracks,
+    downloadAlbum: downloadAlbumTracks,
     reset,
     isPending:
       trackMutation.isPending ||
